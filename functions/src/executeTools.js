@@ -4,7 +4,8 @@
 const axios = require('axios');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
-const ANALYSIS_SERVICE_URL = process.env.ANALYSIS_SERVICE_URL || 'http://localhost:8080';
+// At the top of the file, change:
+const ANALYSIS_SERVICE_URL = process.env.ANALYSIS_SERVICE_URL || 'http://localhost:8080';;
 
 /**
  * Get the storage path for a dataset

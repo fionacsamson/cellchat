@@ -1,3 +1,4 @@
+import AnalysisResult from './AnalysisResult';
 import { User, Bot, Copy, Check } from 'lucide-react';
 import { useState } from 'react';
 import { formatTime } from '../../utils/helpers';
@@ -35,18 +36,22 @@ function Message({ message }) {
             : 'bg-primary-500 text-white rounded-tr-none'}
         `}>
           {/* Text content */}
-          <p className={`text-sm leading-relaxed whitespace-pre-wrap ${isAI ? 'text-gray-700' : 'text-white'}`}>
-            {message.text}
-          </p>
+          {message.text}
 
-          {/* If there's an image/plot */}
-          {message.imageUrl && (
+            {/* Analysis results */}
+            {message.analysisResults && (
+            <AnalysisResult result={message.analysisResults} />
+            )}
+
+            {/* Plot images */}
+            {message.plotUrls && message.plotUrls.map((url, index) => (
             <img 
-              src={message.imageUrl} 
-              alt="Analysis result" 
-              className="mt-2 rounded-lg max-w-full"
+                key={index}
+                src={url} 
+                alt={`Analysis plot ${index + 1}`} 
+                className="mt-2 rounded-lg max-w-full"
             />
-          )}
+            ))}
 
           {/* If there's analysis data */}
           {message.analysisData && (

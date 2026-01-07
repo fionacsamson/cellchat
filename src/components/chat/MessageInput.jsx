@@ -50,7 +50,7 @@ function MessageInput({ onSend, onFileSelect, isLoading, disabled }) {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".h5ad,.csv,.tsv,.mtx,.h5"
+          accept=".h5ad,.csv,.tsv,.mtx,.h5,.gz,.fastq,.fq,.rds,.rdata,.rda,.loom,.zarr,.txt,*"
           onChange={handleFileChange}
           className="hidden"
         />

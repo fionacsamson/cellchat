@@ -24,14 +24,14 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
 
     // Check file type
     if (!isValidScRNAFile(file.name)) {
-      setError('Invalid file type. Please upload .h5ad, .csv, .tsv, .mtx, or .h5 files.');
+        setError('Invalid file type. Please upload .h5ad, .csv, .gz, .fastq, .rds, or other scRNA-seq files.');
       return;
     }
 
-    // Check file size (max 500MB)
-    if (file.size > 500 * 1024 * 1024) {
-      setError('File too large. Maximum size is 500MB.');
-      return;
+    // Check file size (max 5GB)
+    if (file.size > 5 * 1024 * 1024 * 1024) {
+        setError('File too large. Maximum size is 5GB.');
+        return;
     }
 
     onFileSelect(file);
@@ -78,12 +78,12 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
         `}
       >
         <input
-          ref={inputRef}
-          type="file"
-          accept=".h5ad,.csv,.tsv,.mtx,.h5"
-          onChange={handleChange}
-          className="hidden"
-        />
+  ref={inputRef}
+  type="file"
+  accept=".h5ad,.csv,.tsv,.mtx,.h5,.gz,.fastq,.fq,.rds,.rdata,.rda,.loom,.zarr,.txt,*"
+  onChange={handleChange}
+  className="hidden"
+/>
 
         <div className="flex flex-col items-center">
           <div className={`
@@ -101,7 +101,7 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
           </p>
 
           <div className="flex flex-wrap gap-2 justify-center">
-            {['.h5ad', '.csv', '.tsv', '.mtx', '.h5'].map((ext) => (
+          {['.h5ad', '.csv', '.gz', '.fastq', '.rds', 'no ext'].map((ext) => (
               <span key={ext} className="px-2 py-1 bg-gray-100 rounded text-xs text-gray-600 font-mono">
                 {ext}
               </span>
@@ -109,8 +109,8 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
           </div>
 
           <p className="text-xs text-gray-400 mt-4">
-            Maximum file size: 500MB
-          </p>
+            Maximum file size: 5GB
+            </p>
         </div>
       </div>
 

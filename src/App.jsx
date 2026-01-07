@@ -29,8 +29,14 @@ function AppContent() {
   const [uploadProgress, setUploadProgress] = useState(null);
   const [uploadedFiles, setUploadedFiles] = useState([]);
   
-  // Chat state from custom hook
-  const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat();
+ // Near the top of AppContent component, update:
+const [activeDatasetId, setActiveDatasetId] = useState(null);
+
+// Update useChat to pass activeDatasetId
+const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
+  user?.uid,
+  activeDatasetId
+);
 
   // Subscribe to datasets when user is logged in
   useEffect(() => {
@@ -178,10 +184,18 @@ function AppContent() {
               <div className="space-y-3">
                 {datasets.map((dataset) => (
                   <div 
-                    key={dataset.id}
-                    className="p-4 bg-white rounded-lg border border-gray-200 hover:border-primary-300 cursor-pointer transition-colors"
-                    onClick={() => setActiveTab('chat')}
-                  >
+                  key={dataset.id}
+                  className={`p-4 bg-white rounded-lg border cursor-pointer transition-colors ${
+                    activeDatasetId === dataset.id 
+                      ? 'border-primary-500 bg-primary-50' 
+                      : 'border-gray-200 hover:border-primary-300'
+                  }`}
+                  onClick={() => {
+                    setActiveDatasetId(dataset.id);
+                    setActiveTab('chat');
+                    addMessage(`I've selected the dataset "${dataset.name}". What would you like to do with it?`, 'ai');
+                  }}
+                >
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-medium text-gray-700">{dataset.name}</p>
@@ -265,10 +279,10 @@ function AppContent() {
           <>
             <ChatWindow messages={messages} isLoading={isLoading} />
             <MessageInput 
-              onSend={sendMessage}
-              onFileSelect={handleFileFromChat}
-              isLoading={isLoading}
-              disabled={!user}
+            onSend={(text) => sendMessage(text, activeDatasetId)}
+            onFileSelect={handleFileFromChat}
+            isLoading={isLoading}
+            disabled={!user}
             />
           </>
         );

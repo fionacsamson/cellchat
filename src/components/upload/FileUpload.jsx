@@ -1,11 +1,17 @@
+// src/components/upload/FileUpload.jsx
 import { useState, useRef } from 'react';
-import { Upload, File, X, CheckCircle, AlertCircle, Loader2 } from 'lucide-react';
-import { formatFileSize, isValidScRNAFile, getFileExtension } from '../../utils/helpers';
+import { Upload, File, CheckCircle, AlertCircle, Loader2, Folder } from 'lucide-react';
+import { formatFileSize } from '../../utils/helpers';
 
-function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
+function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFiles }) {
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState(null);
-  const inputRef = useRef(null);
+  const [uploadMode, setUploadMode] = useState('file'); // 'file' or 'folder'
+  const fileInputRef = useRef(null);
+  const folderInputRef = useRef(null);
+
+  const validSingleFileExtensions = ['.h5ad', '.csv', '.tsv', '.h5'];
+  const valid10XFiles = ['matrix.mtx.gz', 'features.tsv.gz', 'genes.tsv.gz', 'barcodes.tsv.gz'];
 
   const handleDrag = (e) => {
     e.preventDefault();
@@ -17,24 +23,74 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
     }
   };
 
-  const validateAndSelectFile = (file) => {
+  const isValidSingleFile = (filename) => {
+    return validSingleFileExtensions.some(ext => filename.toLowerCase().endsWith(ext));
+  };
+
+  const is10XFile = (filename) => {
+    const lowerName = filename.toLowerCase();
+    return valid10XFiles.some(f => lowerName.endsWith(f)) || 
+           lowerName.endsWith('.mtx.gz') || 
+           lowerName.endsWith('.tsv.gz');
+  };
+
+  const validateAndSelectFiles = (files) => {
     setError(null);
 
-    if (!file) return;
+    if (!files || files.length === 0) return;
 
-    // Check file type
-    if (!isValidScRNAFile(file.name)) {
-        setError('Invalid file type. Please upload .h5ad, .csv, .gz, .fastq, .rds, or other scRNA-seq files.');
+    // Convert FileList to Array
+    const fileArray = Array.from(files);
+
+    // Check if it's a single file upload
+    if (fileArray.length === 1 && isValidSingleFile(fileArray[0].name)) {
+      const file = fileArray[0];
+      // Check file size (max 500MB)
+      if (file.size > 500 * 1024 * 1024) {
+        setError('File too large. Maximum size is 500MB.');
+        return;
+      }
+      onFileSelect(file);
       return;
     }
 
-    // Check file size (max 5GB)
-    if (file.size > 5 * 1024 * 1024 * 1024) {
-        setError('File too large. Maximum size is 5GB.');
+    // Check if it's 10X Genomics files
+    const tenXFiles = fileArray.filter(f => is10XFile(f.name));
+    
+    if (tenXFiles.length >= 2) {
+      // We need at least matrix and barcodes files
+      const hasMatrix = tenXFiles.some(f => f.name.toLowerCase().includes('matrix'));
+      const hasBarcodes = tenXFiles.some(f => f.name.toLowerCase().includes('barcodes'));
+      const hasFeatures = tenXFiles.some(f => 
+        f.name.toLowerCase().includes('features') || f.name.toLowerCase().includes('genes')
+      );
+
+      if (hasMatrix && hasBarcodes && hasFeatures) {
+        // Valid 10X folder
+        const totalSize = tenXFiles.reduce((sum, f) => sum + f.size, 0);
+        if (totalSize > 1000 * 1024 * 1024) {
+          setError('Total file size too large. Maximum is 1GB for 10X data.');
+          return;
+        }
+        
+        if (onFolderSelect) {
+          onFolderSelect(tenXFiles);
+        }
         return;
+      } else {
+        setError('10X folder must contain matrix.mtx.gz, features.tsv.gz (or genes.tsv.gz), and barcodes.tsv.gz');
+        return;
+      }
     }
 
-    onFileSelect(file);
+    // Check if single .gz file was uploaded - might be part of 10X
+    if (fileArray.length === 1 && fileArray[0].name.endsWith('.gz')) {
+      setError('For 10X data, please upload the entire folder containing matrix.mtx.gz, features.tsv.gz, and barcodes.tsv.gz files. Click "10X Folder" and select the folder.');
+      return;
+    }
+
+    // Invalid files
+    setError('Please upload a .h5ad file or a folder containing 10X Genomics files (matrix.mtx.gz, features.tsv.gz, barcodes.tsv.gz)');
   };
 
   const handleDrop = (e) => {
@@ -42,25 +98,94 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
     e.stopPropagation();
     setDragActive(false);
 
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      validateAndSelectFile(e.dataTransfer.files[0]);
+    const items = e.dataTransfer.items;
+    const files = [];
+
+    // Handle folder drop
+    if (items) {
+      const traverseFileTree = async (item, path = '') => {
+        return new Promise((resolve) => {
+          if (item.isFile) {
+            item.file((file) => {
+              files.push(file);
+              resolve();
+            });
+          } else if (item.isDirectory) {
+            const dirReader = item.createReader();
+            dirReader.readEntries(async (entries) => {
+              for (const entry of entries) {
+                await traverseFileTree(entry, path + item.name + '/');
+              }
+              resolve();
+            });
+          }
+        });
+      };
+
+      const promises = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i].webkitGetAsEntry();
+        if (item) {
+          promises.push(traverseFileTree(item));
+        }
+      }
+
+      Promise.all(promises).then(() => {
+        validateAndSelectFiles(files);
+      });
+    } else {
+      validateAndSelectFiles(e.dataTransfer.files);
     }
   };
 
-  const handleChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      validateAndSelectFile(e.target.files[0]);
-    }
+  const handleFileChange = (e) => {
+    validateAndSelectFiles(e.target.files);
+    e.target.value = ''; // Reset so same file can be selected again
+  };
+
+  const handleFolderChange = (e) => {
+    validateAndSelectFiles(e.target.files);
+    e.target.value = '';
   };
 
   const handleClick = () => {
-    inputRef.current?.click();
+    if (uploadMode === 'folder') {
+      folderInputRef.current?.click();
+    } else {
+      fileInputRef.current?.click();
+    }
   };
 
   return (
     <div className="p-6">
       <h2 className="text-xl font-semibold text-gray-800 mb-4">Upload scRNA-seq Data</h2>
       
+      {/* Upload mode toggle */}
+      <div className="flex gap-2 mb-4">
+        <button
+          onClick={() => setUploadMode('file')}
+          className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+            uploadMode === 'file'
+              ? 'bg-blue-500 text-white'
+              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          <File className="w-4 h-4 inline mr-2" />
+          Single File
+        </button>
+        <button
+          onClick={() => setUploadMode('folder')}
+          className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+            uploadMode === 'folder'
+              ? 'bg-blue-500 text-white'
+              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          <Folder className="w-4 h-4 inline mr-2" />
+          10X Folder
+        </button>
+      </div>
+
       {/* Drop zone */}
       <div
         onDragEnter={handleDrag}
@@ -72,45 +197,76 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
           relative border-2 border-dashed rounded-xl p-8 text-center cursor-pointer
           transition-all duration-200
           ${dragActive 
-            ? 'border-primary-500 bg-primary-50 drag-active' 
-            : 'border-gray-300 hover:border-primary-400 hover:bg-gray-50'}
+            ? 'border-blue-500 bg-blue-50' 
+            : 'border-gray-300 hover:border-blue-400 hover:bg-gray-50'}
           ${error ? 'border-red-300 bg-red-50' : ''}
         `}
       >
+        {/* Hidden file inputs */}
         <input
-  ref={inputRef}
-  type="file"
-  accept=".h5ad,.csv,.tsv,.mtx,.h5,.gz,.fastq,.fq,.rds,.rdata,.rda,.loom,.zarr,.txt,*"
-  onChange={handleChange}
-  className="hidden"
-/>
+          ref={fileInputRef}
+          type="file"
+          accept=".h5ad,.csv,.tsv,.h5,.gz"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          webkitdirectory=""
+          directory=""
+          multiple
+          onChange={handleFolderChange}
+          className="hidden"
+        />
 
         <div className="flex flex-col items-center">
           <div className={`
             w-16 h-16 rounded-full flex items-center justify-center mb-4
-            ${dragActive ? 'bg-primary-100' : 'bg-gray-100'}
+            ${dragActive ? 'bg-blue-100' : 'bg-gray-100'}
           `}>
-            <Upload className={`w-8 h-8 ${dragActive ? 'text-primary-500' : 'text-gray-400'}`} />
+            {uploadMode === 'folder' ? (
+              <Folder className={`w-8 h-8 ${dragActive ? 'text-blue-500' : 'text-gray-400'}`} />
+            ) : (
+              <Upload className={`w-8 h-8 ${dragActive ? 'text-blue-500' : 'text-gray-400'}`} />
+            )}
           </div>
 
           <p className="text-lg font-medium text-gray-700 mb-1">
-            {dragActive ? 'Drop your file here' : 'Drag & drop your scRNA-seq file'}
+            {dragActive 
+              ? 'Drop your files here' 
+              : uploadMode === 'folder'
+                ? 'Drag & drop your 10X folder'
+                : 'Drag & drop your scRNA-seq file'}
           </p>
           <p className="text-sm text-gray-500 mb-4">
             or click to browse
           </p>
 
-          <div className="flex flex-wrap gap-2 justify-center">
-          {['.h5ad', '.csv', '.gz', '.fastq', '.rds', 'no ext'].map((ext) => (
-              <span key={ext} className="px-2 py-1 bg-gray-100 rounded text-xs text-gray-600 font-mono">
-                {ext}
-              </span>
-            ))}
-          </div>
+          {uploadMode === 'file' ? (
+            <div className="flex flex-wrap gap-2 justify-center">
+              {['.h5ad', '.csv', '.tsv', '.h5'].map((ext) => (
+                <span key={ext} className="px-2 py-1 bg-gray-100 rounded text-xs text-gray-600 font-mono">
+                  {ext}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className="text-sm text-gray-500">
+              <p className="font-medium mb-1">Required 10X files:</p>
+              <div className="flex flex-wrap gap-2 justify-center">
+                {['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz'].map((file) => (
+                  <span key={file} className="px-2 py-1 bg-gray-100 rounded text-xs text-gray-600 font-mono">
+                    {file}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           <p className="text-xs text-gray-400 mt-4">
-            Maximum file size: 5GB
-            </p>
+            Maximum size: {uploadMode === 'folder' ? '1GB' : '500MB'}
+          </p>
         </div>
       </div>
 
@@ -142,7 +298,7 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
       {/* Uploaded files list */}
       {uploadedFiles && uploadedFiles.length > 0 && (
         <div className="mt-6">
-          <h3 className="text-sm font-semibold text-gray-600 mb-3">Uploaded Files</h3>
+          <h3 className="text-sm font-semibold text-gray-600 mb-3">Uploaded Datasets</h3>
           <div className="space-y-2">
             {uploadedFiles.map((file) => (
               <div 
@@ -155,7 +311,7 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-700 truncate">{file.name}</p>
                   <p className="text-xs text-gray-500">
-                    {formatFileSize(file.size)} • {getFileExtension(file.name).toUpperCase()}
+                    {formatFileSize(file.size)} • {file.format || 'Dataset'}
                   </p>
                 </div>
                 <CheckCircle className="w-5 h-5 text-green-500" />
@@ -170,10 +326,9 @@ function FileUpload({ onFileSelect, uploadProgress, uploadedFiles }) {
         <p className="text-sm font-medium text-gray-700 mb-2">Don't have data yet?</p>
         <button 
           onClick={() => {
-            // This will be implemented later to load sample PBMC data
             console.log('Load sample data');
           }}
-          className="text-sm text-primary-600 hover:text-primary-700 font-medium"
+          className="text-sm text-blue-600 hover:text-blue-700 font-medium"
         >
           Try with sample PBMC dataset →
         </button>

@@ -1,8 +1,11 @@
+// src/utils/helpers.js
+
 /**
  * Format file size from bytes to human readable string
  */
 export function formatFileSize(bytes) {
     if (bytes === 0) return '0 Bytes';
+    if (!bytes) return 'Unknown size';
     
     const k = 1024;
     const sizes = ['Bytes', 'KB', 'MB', 'GB'];
@@ -15,11 +18,30 @@ export function formatFileSize(bytes) {
    * Format timestamp to readable time
    */
   export function formatTime(date) {
+    if (!date) return '';
+    
+    const d = date instanceof Date ? date : new Date(date);
+    
     return new Intl.DateTimeFormat('en-US', {
       hour: 'numeric',
       minute: '2-digit',
       hour12: true
-    }).format(date);
+    }).format(d);
+  }
+  
+  /**
+   * Format date to readable string
+   */
+  export function formatDate(date) {
+    if (!date) return '';
+    
+    const d = date instanceof Date ? date : new Date(date);
+    
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric'
+    }).format(d);
   }
   
   /**
@@ -30,51 +52,62 @@ export function formatFileSize(bytes) {
   }
   
   /**
- * Validate scRNA-seq file types
- */
-export function isValidScRNAFile(filename) {
-    const validExtensions = [
-      '.h5ad', 
-      '.csv', 
-      '.tsv', 
-      '.mtx', 
-      '.h5',
-      '.gz',           // Compressed files (e.g., .fastq.gz, .csv.gz)
-      '.fastq',        // Raw sequencing data
-      '.fq',           // Alternative fastq extension
-      '.rds',          // R data files
-      '.rdata',        // R data files
-      '.rda',          // R data files
-      '.loom',         // Loom format
-      '.zarr',         // Zarr format
-      '.txt'           // Text files (sometimes used for count matrices)
-    ];
-    
+   * Validate scRNA-seq file types
+   */
+  export function isValidScRNAFile(filename) {
+    const validExtensions = ['.h5ad', '.csv', '.tsv', '.mtx', '.h5', '.gz'];
+    return validExtensions.some(ext => filename.toLowerCase().endsWith(ext));
+  }
+  
+  /**
+   * Check if file is a 10X Genomics file
+   */
+  export function is10XFile(filename) {
     const lowerName = filename.toLowerCase();
-    
-    // Check for standard extensions
-    if (validExtensions.some(ext => lowerName.endsWith(ext))) {
-      return true;
-    }
-    
-    // Check for double extensions like .fastq.gz
-    if (lowerName.endsWith('.fastq.gz') || lowerName.endsWith('.fq.gz')) {
-      return true;
-    }
-    
-    // Allow files with no extension (for RDS files without extension)
-    // Check if filename has no dot or only has a dot at the start (hidden file)
-    const lastDotIndex = filename.lastIndexOf('.');
-    if (lastDotIndex === -1 || lastDotIndex === 0) {
-      return true;  // No extension - allow it
-    }
-    
-    return false;
+    const valid10XPatterns = [
+      'matrix.mtx.gz',
+      'features.tsv.gz',
+      'genes.tsv.gz',
+      'barcodes.tsv.gz'
+    ];
+    return valid10XPatterns.some(pattern => lowerName.includes(pattern));
   }
   
   /**
    * Get file extension
    */
   export function getFileExtension(filename) {
+    if (!filename) return '';
     return filename.slice(((filename.lastIndexOf('.') - 1) >>> 0) + 2);
+  }
+  
+  /**
+   * Truncate string with ellipsis
+   */
+  export function truncate(str, maxLength = 50) {
+    if (!str) return '';
+    if (str.length <= maxLength) return str;
+    return str.slice(0, maxLength - 3) + '...';
+  }
+  
+  /**
+   * Debounce function
+   */
+  export function debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+      const later = () => {
+        clearTimeout(timeout);
+        func(...args);
+      };
+      clearTimeout(timeout);
+      timeout = setTimeout(later, wait);
+    };
+  }
+  
+  /**
+   * Sleep utility for async operations
+   */
+  export function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
   }

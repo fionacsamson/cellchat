@@ -1,3 +1,4 @@
+// src/firebase/storage.js
 import { 
     ref, 
     uploadBytesResumable, 
@@ -50,6 +51,79 @@ import {
           }
         }
       );
+    });
+  }
+  
+  /**
+   * Upload multiple 10X files and return combined metadata
+   */
+  export function upload10XFiles(userId, files, onProgress) {
+    return new Promise(async (resolve, reject) => {
+      try {
+        const timestamp = Date.now();
+        const folderPath = `users/${userId}/datasets/10x_${timestamp}`;
+        
+        let totalUploaded = 0;
+        const totalSize = files.reduce((sum, f) => sum + f.size, 0);
+        const fileProgress = {};
+        
+        const uploadedFiles = [];
+        
+        for (const file of files) {
+          const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+          const path = `${folderPath}/${safeName}`;
+          const storageRef = ref(storage, path);
+          
+          await new Promise((resolveFile, rejectFile) => {
+            const uploadTask = uploadBytesResumable(storageRef, file);
+            
+            uploadTask.on('state_changed',
+              (snapshot) => {
+                // Track progress for this file
+                const prevUploaded = fileProgress[file.name] || 0;
+                fileProgress[file.name] = snapshot.bytesTransferred;
+                
+                // Calculate total progress
+                const currentTotal = Object.values(fileProgress).reduce((sum, v) => sum + v, 0);
+                const progress = (currentTotal / totalSize) * 100;
+                
+                if (onProgress) {
+                  onProgress(Math.round(progress));
+                }
+              },
+              (error) => {
+                console.error(`Upload error for ${file.name}:`, error);
+                rejectFile(error);
+              },
+              async () => {
+                try {
+                  const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+                  uploadedFiles.push({
+                    name: file.name,
+                    path,
+                    downloadURL,
+                    size: file.size
+                  });
+                  resolveFile();
+                } catch (error) {
+                  rejectFile(error);
+                }
+              }
+            );
+          });
+        }
+        
+        resolve({
+          folderPath,
+          files: uploadedFiles,
+          totalSize,
+          format: '10x',
+          uploadedAt: new Date()
+        });
+        
+      } catch (error) {
+        reject(error);
+      }
     });
   }
   

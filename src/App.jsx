@@ -1,3 +1,4 @@
+// src/App.jsx
 import { useState, useEffect } from 'react';
 import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
@@ -9,7 +10,7 @@ import { useChat } from './hooks/useChat';
 
 // Firebase imports
 import { useAuth, AuthProvider } from './context/AuthContext';
-import { uploadFile } from './firebase/storage';
+import { uploadFile, upload10XFiles } from './firebase/storage';
 import { 
   createDataset, 
   subscribeToDatasets 
@@ -28,15 +29,13 @@ function AppContent() {
   const [datasets, setDatasets] = useState([]);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [uploadedFiles, setUploadedFiles] = useState([]);
+  const [activeDatasetId, setActiveDatasetId] = useState(null);
   
- // Near the top of AppContent component, update:
-const [activeDatasetId, setActiveDatasetId] = useState(null);
-
-// Update useChat to pass activeDatasetId
-const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
-  user?.uid,
-  activeDatasetId
-);
+  // Chat state from custom hook
+  const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
+    user?.uid,
+    activeDatasetId
+  );
 
   // Subscribe to datasets when user is logged in
   useEffect(() => {
@@ -53,6 +52,7 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
         id: d.id,
         name: d.name,
         size: d.size,
+        format: d.format || d.type || 'h5ad',
         uploadedAt: d.createdAt?.toDate?.() || new Date()
       })));
     });
@@ -64,7 +64,7 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
   useEffect(() => {
     if (user && messages.length === 0) {
       addMessage(
-        `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data or ask me questions about single-cell RNA sequencing. What would you like to do?`,
+        `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
         'ai'
       );
     }
@@ -77,7 +77,6 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
       await login();
     } catch (error) {
       console.error('Login failed:', error);
-      // You might want to show an error toast here
     } finally {
       setLoginLoading(false);
     }
@@ -88,12 +87,13 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
     try {
       await logout();
       clearMessages();
+      setActiveDatasetId(null);
     } catch (error) {
       console.error('Logout failed:', error);
     }
   };
 
-  // Handle file selection and upload to Firebase Storage
+  // Handle single file selection and upload to Firebase Storage
   const handleFileSelect = async (file) => {
     if (!user) return;
 
@@ -109,15 +109,17 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
       );
 
       // Create Firestore record
-      await createDataset(user.uid, {
+      const newDataset = await createDataset(user.uid, {
         name: file.name,
         size: file.size,
         type: file.type,
+        format: 'h5ad',
         storagePath: uploadResult.path,
         downloadURL: uploadResult.downloadURL
       });
 
       setUploadProgress(null);
+      setActiveDatasetId(newDataset.id);
 
       // Add message about the upload
       addMessage(
@@ -133,6 +135,51 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
       setUploadProgress(null);
       addMessage(
         `Sorry, there was an error uploading your file: ${error.message}. Please try again.`,
+        'ai'
+      );
+    }
+  };
+
+  // Handle 10X folder selection
+  const handleFolderSelect = async (files) => {
+    if (!user) return;
+
+    console.log('10X files selected:', files.map(f => f.name));
+    setUploadProgress(0);
+
+    try {
+      // Upload all files
+      const uploadResult = await upload10XFiles(
+        user.uid,
+        files,
+        (progress) => setUploadProgress(progress)
+      );
+
+      // Create Firestore record
+      const newDataset = await createDataset(user.uid, {
+        name: `10X Dataset ${new Date().toLocaleDateString()}`,
+        size: uploadResult.totalSize,
+        type: '10x_mtx',
+        format: '10x',
+        storagePath: uploadResult.folderPath,
+        files: uploadResult.files.map(f => ({ name: f.name, path: f.path }))
+      });
+
+      setUploadProgress(null);
+      setActiveDatasetId(newDataset.id);
+
+      addMessage(
+        `Great! I've received your 10X Genomics files (${files.map(f => f.name).join(', ')}) and saved them to your account. The files will be automatically combined into a single dataset when you run analysis. Would you like me to run quality control on this dataset?`,
+        'ai'
+      );
+
+      setActiveTab('chat');
+
+    } catch (error) {
+      console.error('Upload failed:', error);
+      setUploadProgress(null);
+      addMessage(
+        `Sorry, there was an error uploading your files: ${error.message}. Please try again.`,
         'ai'
       );
     }
@@ -160,6 +207,7 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
           <div className="flex-1 overflow-y-auto bg-gray-50">
             <FileUpload 
               onFileSelect={handleFileSelect}
+              onFolderSelect={handleFolderSelect}
               uploadProgress={uploadProgress}
               uploadedFiles={uploadedFiles}
             />
@@ -175,7 +223,7 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
                 <p>No datasets uploaded yet.</p>
                 <button 
                   onClick={() => setActiveTab('upload')}
-                  className="mt-2 text-primary-600 hover:text-primary-700 font-medium"
+                  className="mt-2 text-blue-600 hover:text-blue-700 font-medium"
                 >
                   Upload your first dataset →
                 </button>
@@ -184,34 +232,43 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
               <div className="space-y-3">
                 {datasets.map((dataset) => (
                   <div 
-                  key={dataset.id}
-                  className={`p-4 bg-white rounded-lg border cursor-pointer transition-colors ${
-                    activeDatasetId === dataset.id 
-                      ? 'border-primary-500 bg-primary-50' 
-                      : 'border-gray-200 hover:border-primary-300'
-                  }`}
-                  onClick={() => {
-                    setActiveDatasetId(dataset.id);
-                    setActiveTab('chat');
-                    addMessage(`I've selected the dataset "${dataset.name}". What would you like to do with it?`, 'ai');
-                  }}
-                >
+                    key={dataset.id}
+                    className={`p-4 bg-white rounded-lg border cursor-pointer transition-colors ${
+                      activeDatasetId === dataset.id 
+                        ? 'border-blue-500 bg-blue-50' 
+                        : 'border-gray-200 hover:border-blue-300'
+                    }`}
+                    onClick={() => {
+                      setActiveDatasetId(dataset.id);
+                      setActiveTab('chat');
+                      addMessage(`I've selected the dataset "${dataset.name}". What would you like to do with it?`, 'ai');
+                    }}
+                  >
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-medium text-gray-700">{dataset.name}</p>
                         <p className="text-sm text-gray-500">
                           {dataset.size ? `${(dataset.size / 1024 / 1024).toFixed(2)} MB` : 'Size unknown'}
                           {' • '}
+                          {dataset.format || dataset.type || 'h5ad'}
+                          {' • '}
                           {dataset.status || 'uploaded'}
                         </p>
                       </div>
-                      <div className={`px-2 py-1 rounded text-xs font-medium ${
-                        dataset.status === 'ready' ? 'bg-green-100 text-green-700' :
-                        dataset.status === 'processing' ? 'bg-yellow-100 text-yellow-700' :
-                        dataset.status === 'error' ? 'bg-red-100 text-red-700' :
-                        'bg-gray-100 text-gray-700'
-                      }`}>
-                        {dataset.status || 'uploaded'}
+                      <div className="flex items-center gap-2">
+                        {activeDatasetId === dataset.id && (
+                          <span className="px-2 py-1 rounded text-xs font-medium bg-blue-100 text-blue-700">
+                            Active
+                          </span>
+                        )}
+                        <div className={`px-2 py-1 rounded text-xs font-medium ${
+                          dataset.status === 'ready' ? 'bg-green-100 text-green-700' :
+                          dataset.status === 'processing' ? 'bg-yellow-100 text-yellow-700' :
+                          dataset.status === 'error' ? 'bg-red-100 text-red-700' :
+                          'bg-gray-100 text-gray-700'
+                        }`}>
+                          {dataset.status || 'uploaded'}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -249,7 +306,7 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
               <div className="prose prose-gray max-w-none">
                 <h3>Getting Started</h3>
                 <ol className="list-decimal list-inside space-y-2 text-gray-600">
-                  <li>Upload your scRNA-seq data (.h5ad, .csv, or other supported formats)</li>
+                  <li>Upload your scRNA-seq data (.h5ad file or 10X Genomics folder)</li>
                   <li>Ask CellChat to analyze your data</li>
                   <li>View results including UMAP plots, marker genes, and more</li>
                 </ol>
@@ -257,8 +314,8 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
                 <h3 className="mt-6">Supported File Types</h3>
                 <ul className="list-disc list-inside space-y-1 text-gray-600">
                   <li><strong>.h5ad</strong> - AnnData format (recommended)</li>
+                  <li><strong>10X Genomics folder</strong> - Contains matrix.mtx.gz, features.tsv.gz, barcodes.tsv.gz</li>
                   <li><strong>.csv/.tsv</strong> - Count matrices</li>
-                  <li><strong>.mtx</strong> - Market Exchange format</li>
                 </ul>
                 
                 <h3 className="mt-6">Example Questions</h3>
@@ -279,10 +336,10 @@ const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
           <>
             <ChatWindow messages={messages} isLoading={isLoading} />
             <MessageInput 
-            onSend={(text) => sendMessage(text, activeDatasetId)}
-            onFileSelect={handleFileFromChat}
-            isLoading={isLoading}
-            disabled={!user}
+              onSend={(text) => sendMessage(text, activeDatasetId)}
+              onFileSelect={handleFileFromChat}
+              isLoading={isLoading}
+              disabled={!user}
             />
           </>
         );

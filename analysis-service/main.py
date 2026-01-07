@@ -5,9 +5,9 @@ Provides scRNA-seq analysis endpoints using Scanpy
 """
 
 import os
-import json
 import tempfile
 import logging
+import shutil
 from flask import Flask, request, jsonify
 from google.cloud import storage
 import scanpy as sc
@@ -27,33 +27,132 @@ app = Flask(__name__)
 storage_client = storage.Client()
 BUCKET_NAME = os.environ.get('STORAGE_BUCKET', 'your-project-id.appspot.com')
 
+
 def get_bucket():
     """Get the Cloud Storage bucket"""
     return storage_client.bucket(BUCKET_NAME)
 
-def download_dataset(storage_path):
-    """Download h5ad file from Cloud Storage to temp file"""
-    logger.info(f"Downloading dataset from: {storage_path}")
-    
-    bucket = get_bucket()
-    blob = bucket.blob(storage_path)
-    
-    # Create temp file
-    tmp = tempfile.NamedTemporaryFile(suffix='.h5ad', delete=False)
-    blob.download_to_filename(tmp.name)
-    
-    logger.info(f"Downloaded to: {tmp.name}")
-    return tmp.name
 
-def upload_dataset(local_path, storage_path):
-    """Upload h5ad file to Cloud Storage"""
-    logger.info(f"Uploading dataset to: {storage_path}")
+def download_file(storage_path, local_path):
+    """Download a single file from Cloud Storage"""
+    bucket = get_bucket()
+    blob = bucket.blob(storage_path)
+    blob.download_to_filename(local_path)
+    return local_path
+
+
+def load_dataset(dataset_path):
+    """Download and load h5ad file or 10X folder from Cloud Storage"""
+    logger.info(f"Loading dataset from: {dataset_path}")
+    
+    bucket = get_bucket()
+    
+    # Check if it's a folder (10X format) or single file by listing contents
+    blobs = list(bucket.list_blobs(prefix=dataset_path))
+    
+    if len(blobs) == 0:
+        raise ValueError(f"No files found at {dataset_path}")
+    
+    logger.info(f"Found {len(blobs)} files at path")
+    for b in blobs:
+        logger.info(f"  - {b.name}")
+    
+    # Check if it's a single h5ad file (exact match)
+    if len(blobs) == 1 and blobs[0].name.endswith('.h5ad'):
+        tmp = tempfile.NamedTemporaryFile(suffix='.h5ad', delete=False)
+        blobs[0].download_to_filename(tmp.name)
+        logger.info(f"Loading single h5ad file: {tmp.name}")
+        adata = sc.read_h5ad(tmp.name)
+        os.unlink(tmp.name)
+        logger.info(f"Loaded h5ad: {adata.n_obs} cells, {adata.n_vars} genes")
+        return adata
+    
+    # Check if path ends with .h5ad (single file with prefix matching other files)
+    if dataset_path.endswith('.h5ad'):
+        for blob in blobs:
+            if blob.name == dataset_path:
+                tmp = tempfile.NamedTemporaryFile(suffix='.h5ad', delete=False)
+                blob.download_to_filename(tmp.name)
+                logger.info(f"Loading h5ad file: {tmp.name}")
+                adata = sc.read_h5ad(tmp.name)
+                os.unlink(tmp.name)
+                logger.info(f"Loaded h5ad: {adata.n_obs} cells, {adata.n_vars} genes")
+                return adata
+    
+    # Check if it's 10X format (multiple .gz files)
+    gz_files = [b for b in blobs if b.name.endswith('.gz')]
+    
+    if gz_files:
+        logger.info(f"Found {len(gz_files)} .gz files, treating as 10X format")
+        
+        # Create temp directory for 10X files
+        tmp_dir = tempfile.mkdtemp()
+        logger.info(f"Downloading 10X files to: {tmp_dir}")
+        
+        try:
+            for blob in gz_files:
+                # Get just the filename from the path
+                filename = os.path.basename(blob.name)
+                local_path = os.path.join(tmp_dir, filename)
+                blob.download_to_filename(local_path)
+                logger.info(f"Downloaded: {filename} ({os.path.getsize(local_path)} bytes)")
+            
+            # List downloaded files
+            downloaded = os.listdir(tmp_dir)
+            logger.info(f"Files in temp directory: {downloaded}")
+            
+            # Load 10X data using scanpy
+            try:
+                # Try to read as 10X mtx format with gene symbols
+                logger.info("Attempting to read 10X data with var_names='gene_symbols'")
+                adata = sc.read_10x_mtx(tmp_dir, var_names='gene_symbols', cache=False)
+                logger.info(f"Successfully loaded 10X data: {adata.n_obs} cells, {adata.n_vars} genes")
+            except Exception as e:
+                logger.warning(f"Failed with gene_symbols: {e}")
+                try:
+                    # Try with gene_ids
+                    logger.info("Attempting to read 10X data with var_names='gene_ids'")
+                    adata = sc.read_10x_mtx(tmp_dir, var_names='gene_ids', cache=False)
+                    logger.info(f"Successfully loaded 10X data: {adata.n_obs} cells, {adata.n_vars} genes")
+                except Exception as e2:
+                    logger.error(f"Failed with gene_ids: {e2}")
+                    raise ValueError(f"Could not read 10X files. First error: {e}, Second error: {e2}")
+            
+            return adata
+            
+        finally:
+            # Clean up temp directory
+            shutil.rmtree(tmp_dir)
+    
+    # If it's h5ad files in a folder
+    h5ad_blobs = [b for b in blobs if b.name.endswith('.h5ad')]
+    if h5ad_blobs:
+        # Use the first h5ad file found
+        tmp = tempfile.NamedTemporaryFile(suffix='.h5ad', delete=False)
+        h5ad_blobs[0].download_to_filename(tmp.name)
+        logger.info(f"Loading h5ad from folder: {tmp.name}")
+        adata = sc.read_h5ad(tmp.name)
+        os.unlink(tmp.name)
+        logger.info(f"Loaded h5ad: {adata.n_obs} cells, {adata.n_vars} genes")
+        return adata
+    
+    raise ValueError(f"Could not determine format for dataset at {dataset_path}. Files found: {[b.name for b in blobs]}")
+
+
+def save_dataset(adata, storage_path):
+    """Save AnnData to a temp file and upload to Cloud Storage"""
+    tmp = tempfile.NamedTemporaryFile(suffix='.h5ad', delete=False)
+    adata.write_h5ad(tmp.name)
     
     bucket = get_bucket()
     blob = bucket.blob(storage_path)
-    blob.upload_from_filename(local_path)
+    blob.upload_from_filename(tmp.name)
     
-    return f"gs://{BUCKET_NAME}/{storage_path}"
+    os.unlink(tmp.name)
+    logger.info(f"Saved dataset to: {storage_path}")
+    
+    return storage_path
+
 
 def upload_plot(local_path, storage_path):
     """Upload plot image to Cloud Storage and return public URL"""
@@ -67,25 +166,6 @@ def upload_plot(local_path, storage_path):
     blob.make_public()
     
     return blob.public_url
-
-def load_dataset(storage_path):
-    """Download and load an AnnData object"""
-    local_path = download_dataset(storage_path)
-    adata = sc.read_h5ad(local_path)
-    
-    # Clean up temp file
-    os.unlink(local_path)
-    
-    return adata
-
-def save_dataset(adata, storage_path):
-    """Save AnnData to a temp file and upload to Cloud Storage"""
-    tmp = tempfile.NamedTemporaryFile(suffix='.h5ad', delete=False)
-    adata.write_h5ad(tmp.name)
-    upload_dataset(tmp.name, storage_path)
-    os.unlink(tmp.name)
-    
-    return storage_path
 
 
 @app.route('/health', methods=['GET'])
@@ -101,15 +181,6 @@ def health():
 def quality_control():
     """
     Run quality control on scRNA-seq data
-    
-    Expected JSON body:
-    {
-        "dataset_path": "path/to/file.h5ad",
-        "output_path": "path/to/output.h5ad",
-        "min_genes": 200,
-        "max_genes": 5000,
-        "max_mito_pct": 20
-    }
     """
     try:
         data = request.json
@@ -119,9 +190,17 @@ def quality_control():
         adata = load_dataset(data['dataset_path'])
         n_before = adata.n_obs
         
+        # Make sure we have gene names as strings
+        adata.var_names_make_unique()
+        
         # Calculate QC metrics
-        # Identify mitochondrial genes
-        adata.var['mt'] = adata.var_names.str.startswith('MT-') | adata.var_names.str.startswith('mt-')
+        # Identify mitochondrial genes (handle different naming conventions)
+        mito_genes = adata.var_names.str.upper().str.startswith('MT-') | \
+                     adata.var_names.str.upper().str.startswith('MT.')
+        adata.var['mt'] = mito_genes
+        
+        logger.info(f"Found {mito_genes.sum()} mitochondrial genes")
+        
         sc.pp.calculate_qc_metrics(adata, qc_vars=['mt'], percent_top=None, inplace=True)
         
         # Get parameters
@@ -129,15 +208,19 @@ def quality_control():
         max_genes = data.get('max_genes', 5000)
         max_mito = data.get('max_mito_pct', 20)
         
+        logger.info(f"Filtering with min_genes={min_genes}, max_genes={max_genes}, max_mito={max_mito}")
+        
         # Filter cells
         sc.pp.filter_cells(adata, min_genes=min_genes)
-        adata = adata[adata.obs.n_genes_by_counts < max_genes, :]
-        adata = adata[adata.obs.pct_counts_mt < max_mito, :]
+        adata = adata[adata.obs.n_genes_by_counts < max_genes, :].copy()
+        adata = adata[adata.obs.pct_counts_mt < max_mito, :].copy()
         
         # Filter genes (at least 3 cells)
         sc.pp.filter_genes(adata, min_cells=3)
         
         n_after = adata.n_obs
+        
+        logger.info(f"Cells before: {n_before}, after: {n_after}")
         
         # Save processed data
         output_path = data['output_path']
@@ -164,14 +247,6 @@ def quality_control():
 def cluster():
     """
     Run clustering pipeline: normalize, HVG, PCA, neighbors, UMAP, Leiden
-    
-    Expected JSON body:
-    {
-        "dataset_path": "path/to/qc_file.h5ad",
-        "output_path": "path/to/clustered.h5ad",
-        "n_pcs": 50,
-        "resolution": 1.0
-    }
     """
     try:
         data = request.json
@@ -179,6 +254,8 @@ def cluster():
         
         # Load dataset
         adata = load_dataset(data['dataset_path'])
+        
+        logger.info(f"Starting clustering on {adata.n_obs} cells, {adata.n_vars} genes")
         
         # Normalization
         sc.pp.normalize_total(adata, target_sum=1e4)
@@ -188,7 +265,9 @@ def cluster():
         adata.raw = adata
         
         # Find highly variable genes
-        sc.pp.highly_variable_genes(adata, n_top_genes=2000, flavor='seurat_v3', subset=False)
+        sc.pp.highly_variable_genes(adata, n_top_genes=min(2000, adata.n_vars - 1), flavor='seurat_v3', subset=False)
+        
+        logger.info(f"Found {adata.var.highly_variable.sum()} highly variable genes")
         
         # Subset to HVGs for dimensionality reduction
         adata_hvg = adata[:, adata.var.highly_variable].copy()
@@ -198,26 +277,30 @@ def cluster():
         
         # PCA
         n_pcs = min(data.get('n_pcs', 50), adata_hvg.n_vars - 1, adata_hvg.n_obs - 1)
+        logger.info(f"Running PCA with {n_pcs} components")
         sc.tl.pca(adata_hvg, n_comps=n_pcs)
         
         # Copy PCA results back to main object
         adata.obsm['X_pca'] = adata_hvg.obsm['X_pca']
-        adata.varm['PCs'] = np.zeros((adata.n_vars, n_pcs))
-        adata.varm['PCs'][adata.var.highly_variable] = adata_hvg.varm['PCs']
         adata.uns['pca'] = adata_hvg.uns['pca']
         
         # Neighbors
+        logger.info("Computing neighbors")
         sc.pp.neighbors(adata, n_pcs=n_pcs)
         
         # UMAP
+        logger.info("Computing UMAP")
         sc.tl.umap(adata)
         
         # Leiden clustering
         resolution = data.get('resolution', 1.0)
+        logger.info(f"Running Leiden clustering with resolution {resolution}")
         sc.tl.leiden(adata, resolution=resolution)
         
         # Get cluster statistics
         cluster_counts = adata.obs['leiden'].value_counts().to_dict()
+        
+        logger.info(f"Found {len(cluster_counts)} clusters")
         
         # Save
         output_path = data['output_path']
@@ -241,13 +324,6 @@ def cluster():
 def find_markers():
     """
     Find marker genes for each cluster
-    
-    Expected JSON body:
-    {
-        "dataset_path": "path/to/clustered.h5ad",
-        "cluster": "all" or "0",
-        "n_genes": 10
-    }
     """
     try:
         data = request.json
@@ -263,6 +339,8 @@ def find_markers():
                 'error': 'Dataset has not been clustered. Run clustering first.'
             }), 400
         
+        logger.info(f"Finding markers for {adata.obs['leiden'].nunique()} clusters")
+        
         # Use raw data if available
         if adata.raw is not None:
             adata_for_de = adata.raw.to_adata()
@@ -277,7 +355,7 @@ def find_markers():
         cluster_filter = data.get('cluster', 'all')
         
         results = {}
-        clusters = adata.obs['leiden'].unique().tolist()
+        clusters = sorted(adata.obs['leiden'].unique().tolist(), key=lambda x: int(x) if x.isdigit() else x)
         
         if cluster_filter != 'all':
             clusters = [cluster_filter]
@@ -291,6 +369,8 @@ def find_markers():
             except Exception as e:
                 logger.warning(f"Could not get markers for cluster {cluster}: {e}")
                 results[str(cluster)] = []
+        
+        logger.info(f"Found markers for {len(results)} clusters")
         
         return jsonify({
             'success': True,
@@ -307,16 +387,6 @@ def find_markers():
 def generate_plot():
     """
     Generate visualization
-    
-    Expected JSON body:
-    {
-        "dataset_path": "path/to/file.h5ad",
-        "dataset_id": "abc123",
-        "user_id": "user123",
-        "plot_type": "umap" | "violin" | "heatmap" | "dotplot",
-        "genes": ["CD3D", "CD4"],  # for violin/heatmap/dotplot
-        "color_by": "leiden"  # for umap
-    }
     """
     try:
         data = request.json
@@ -328,7 +398,7 @@ def generate_plot():
         plot_type = data['plot_type']
         
         # Create figure
-        fig, ax = plt.subplots(figsize=(10, 8))
+        fig = None
         
         if plot_type == 'umap':
             if 'X_umap' not in adata.obsm:
@@ -338,6 +408,8 @@ def generate_plot():
                 }), 400
             
             color_by = data.get('color_by', 'leiden')
+            
+            fig, ax = plt.subplots(figsize=(10, 8))
             sc.pl.umap(adata, color=color_by, ax=ax, show=False, 
                       legend_loc='on data' if color_by == 'leiden' else 'right margin')
             
@@ -350,7 +422,11 @@ def generate_plot():
                 }), 400
             
             # Filter to genes that exist in the dataset
-            valid_genes = [g for g in genes if g in adata.var_names or (adata.raw and g in adata.raw.var_names)]
+            var_names = set(adata.var_names.tolist())
+            if adata.raw is not None:
+                var_names = var_names.union(set(adata.raw.var_names.tolist()))
+            
+            valid_genes = [g for g in genes if g in var_names]
             
             if not valid_genes:
                 return jsonify({
@@ -358,7 +434,6 @@ def generate_plot():
                     'error': f'None of the specified genes found in dataset: {genes}'
                 }), 400
             
-            plt.close(fig)  # Close the initial figure
             sc.pl.violin(adata, valid_genes, groupby='leiden', show=False)
             fig = plt.gcf()
             
@@ -370,7 +445,11 @@ def generate_plot():
                     'error': 'No genes specified for heatmap'
                 }), 400
             
-            valid_genes = [g for g in genes if g in adata.var_names or (adata.raw and g in adata.raw.var_names)]
+            var_names = set(adata.var_names.tolist())
+            if adata.raw is not None:
+                var_names = var_names.union(set(adata.raw.var_names.tolist()))
+            
+            valid_genes = [g for g in genes if g in var_names]
             
             if not valid_genes:
                 return jsonify({
@@ -378,7 +457,6 @@ def generate_plot():
                     'error': f'None of the specified genes found in dataset: {genes}'
                 }), 400
             
-            plt.close(fig)
             sc.pl.heatmap(adata, valid_genes, groupby='leiden', show=False, 
                          swap_axes=True, cmap='viridis')
             fig = plt.gcf()
@@ -391,7 +469,11 @@ def generate_plot():
                     'error': 'No genes specified for dotplot'
                 }), 400
             
-            valid_genes = [g for g in genes if g in adata.var_names or (adata.raw and g in adata.raw.var_names)]
+            var_names = set(adata.var_names.tolist())
+            if adata.raw is not None:
+                var_names = var_names.union(set(adata.raw.var_names.tolist()))
+            
+            valid_genes = [g for g in genes if g in var_names]
             
             if not valid_genes:
                 return jsonify({
@@ -399,7 +481,6 @@ def generate_plot():
                     'error': f'None of the specified genes found in dataset: {genes}'
                 }), 400
             
-            plt.close(fig)
             sc.pl.dotplot(adata, valid_genes, groupby='leiden', show=False)
             fig = plt.gcf()
             
@@ -426,6 +507,8 @@ def generate_plot():
         # Clean up
         os.unlink(tmp.name)
         
+        logger.info(f"Generated {plot_type} plot: {plot_url}")
+        
         return jsonify({
             'success': True,
             'plot_url': plot_url,
@@ -445,8 +528,8 @@ def dataset_info():
         adata = load_dataset(data['dataset_path'])
         
         info = {
-            'n_cells': adata.n_obs,
-            'n_genes': adata.n_vars,
+            'n_cells': int(adata.n_obs),
+            'n_genes': int(adata.n_vars),
             'has_umap': 'X_umap' in adata.obsm,
             'has_pca': 'X_pca' in adata.obsm,
             'has_clustering': 'leiden' in adata.obs,
@@ -455,8 +538,8 @@ def dataset_info():
         }
         
         if 'leiden' in adata.obs:
-            info['n_clusters'] = adata.obs['leiden'].nunique()
-            info['cluster_sizes'] = adata.obs['leiden'].value_counts().to_dict()
+            info['n_clusters'] = int(adata.obs['leiden'].nunique())
+            info['cluster_sizes'] = {str(k): int(v) for k, v in adata.obs['leiden'].value_counts().to_dict().items()}
         
         return jsonify({'success': True, 'info': info})
         

@@ -1,22 +1,11 @@
 // functions/src/executeTools.js
-// Executes the actual tool calls by communicating with the Python analysis service
-
-// functions/src/executeTools.js
 const axios = require('axios');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { defineSecret } = require('firebase-functions/params');
 
-// Define the secret
-const analysisServiceUrl = defineSecret('ANALYSIS_SERVICE_URL');
-
-// Get URL - will be set at runtime
 function getAnalysisUrl() {
   return process.env.ANALYSIS_SERVICE_URL || 'http://localhost:8080';
 }
 
-/**
- * Get the storage path for a dataset
- */
 async function getDatasetPath(userId, datasetId) {
   const db = getFirestore();
   const datasetDoc = await db
@@ -33,9 +22,6 @@ async function getDatasetPath(userId, datasetId) {
   return datasetDoc.data().storagePath;
 }
 
-/**
- * Get dataset metadata
- */
 async function getDatasetMetadata(userId, datasetId) {
   const db = getFirestore();
   const datasetDoc = await db
@@ -52,9 +38,6 @@ async function getDatasetMetadata(userId, datasetId) {
   return datasetDoc.data();
 }
 
-/**
- * List all datasets for a user
- */
 async function listUserDatasets(userId) {
   const db = getFirestore();
   const datasetsSnapshot = await db
@@ -70,9 +53,6 @@ async function listUserDatasets(userId) {
   }));
 }
 
-/**
- * Update dataset with analysis results
- */
 async function updateDatasetResults(userId, datasetId, resultType, results) {
   const db = getFirestore();
   await db
@@ -88,11 +68,12 @@ async function updateDatasetResults(userId, datasetId, resultType, results) {
     });
 }
 
-/**
- * Main function to execute scRNA-seq analysis tools
- */
 async function executeScRNATool(toolName, input, userId) {
   console.log(`Executing tool: ${toolName}`, input);
+
+  const axiosConfig = {
+    timeout: 500000, // 8+ minutes - must be less than Firebase Function timeout (540s)
+  };
 
   try {
     switch (toolName) {
@@ -134,6 +115,8 @@ async function executeScRNATool(toolName, input, userId) {
       case 'run_quality_control': {
         const datasetPath = await getDatasetPath(userId, input.dataset_id);
 
+        console.log(`Calling QC endpoint with path: ${datasetPath}`);
+
         const response = await axios.post(
           `${getAnalysisUrl()}/qc`,
           {
@@ -143,8 +126,10 @@ async function executeScRNATool(toolName, input, userId) {
             max_genes: input.max_genes || 5000,
             max_mito_pct: input.max_mito_pct || 20,
           },
-          { timeout: 300000 }
+          axiosConfig
         );
+
+        console.log('QC response:', response.data);
 
         await updateDatasetResults(userId, input.dataset_id, 'qc', response.data);
 
@@ -153,9 +138,10 @@ async function executeScRNATool(toolName, input, userId) {
 
       case 'run_clustering': {
         const datasetPath = await getDatasetPath(userId, input.dataset_id);
-
         const metadata = await getDatasetMetadata(userId, input.dataset_id);
         const inputPath = metadata?.analysisResults?.qc?.output_path || datasetPath;
+
+        console.log(`Calling clustering endpoint with path: ${inputPath}`);
 
         const response = await axios.post(
           `${getAnalysisUrl()}/cluster`,
@@ -165,8 +151,10 @@ async function executeScRNATool(toolName, input, userId) {
             n_pcs: input.n_pcs || 50,
             resolution: input.resolution || 1.0,
           },
-          { timeout: 600000 }
+          axiosConfig
         );
+
+        console.log('Clustering response:', response.data);
 
         await updateDatasetResults(userId, input.dataset_id, 'clustering', response.data);
 
@@ -184,6 +172,8 @@ async function executeScRNATool(toolName, input, userId) {
           };
         }
 
+        console.log(`Calling markers endpoint with path: ${datasetPath}`);
+
         const response = await axios.post(
           `${getAnalysisUrl()}/markers`,
           {
@@ -191,8 +181,10 @@ async function executeScRNATool(toolName, input, userId) {
             cluster: input.cluster || 'all',
             n_genes: input.n_genes || 10,
           },
-          { timeout: 300000 }
+          axiosConfig
         );
+
+        console.log('Markers response:', response.data);
 
         await updateDatasetResults(userId, input.dataset_id, 'markers', response.data);
 
@@ -211,6 +203,8 @@ async function executeScRNATool(toolName, input, userId) {
           datasetPath = metadata?.storagePath;
         }
 
+        console.log(`Calling plot endpoint with path: ${datasetPath}`);
+
         const response = await axios.post(
           `${getAnalysisUrl()}/plot`,
           {
@@ -221,8 +215,10 @@ async function executeScRNATool(toolName, input, userId) {
             color_by: input.color_by || 'leiden',
             user_id: userId,
           },
-          { timeout: 120000 }
+          axiosConfig
         );
+
+        console.log('Plot response:', response.data);
 
         return response.data;
       }
@@ -231,7 +227,13 @@ async function executeScRNATool(toolName, input, userId) {
         return { success: false, error: `Unknown tool: ${toolName}` };
     }
   } catch (error) {
-    console.error(`Error executing tool ${toolName}:`, error);
+    console.error(`Error executing tool ${toolName}:`, error.message);
+    if (error.code === 'ECONNABORTED') {
+      return {
+        success: false,
+        error: 'Analysis timed out. The dataset may be too large. Try with a smaller dataset.',
+      };
+    }
     return {
       success: false,
       error: error.response?.data?.error || error.message,

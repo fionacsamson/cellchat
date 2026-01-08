@@ -24,5 +24,5 @@ COPY main.py .
 ENV PORT=8080
 ENV PYTHONUNBUFFERED=1
 
-# Run with gunicorn
-CMD exec gunicorn --bind :$PORT --workers 2 --threads 4 --timeout 300 main:app
+# Run with gunicorn - increased timeout to 540 seconds, single worker for more memory
+CMD exec gunicorn --bind :$PORT --workers 1 --threads 4 --timeout 540 main:app

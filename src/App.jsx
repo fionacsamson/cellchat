@@ -35,6 +35,7 @@ function AppContent() {
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [chatsLoading, setChatsLoading] = useState(true);
+  const [isLoadingSample, setIsLoadingSample] = useState(false);
   
   const { 
     messages, 
@@ -256,6 +257,77 @@ function AppContent() {
     }
   };
 
+// Handle loading sample dataset
+
+
+const handleLoadSample = async () => {
+  if (!user) return;
+
+  setIsLoadingSample(true);
+
+  try {
+    // Check if user already has the sample dataset
+    const existingSample = datasets.find(d => d.isSample && d.name === 'Sample PBMC Dataset');
+    
+    if (existingSample) {
+      // Already have it, just select it
+      setActiveDatasetId(existingSample.id);
+      
+      if (!activeChatId) {
+        const newChat = await createChat(user.uid);
+        setActiveChatId(newChat.id);
+      }
+      
+      setActiveTab('chat');
+      setTimeout(() => {
+        addMessage(
+          `I've selected the Sample PBMC Dataset. This is a ~10,000 cell human peripheral blood mononuclear cell (PBMC) dataset. What would you like to do with it? I can run quality control, clustering, find marker genes, or generate visualizations.`,
+          'ai'
+        );
+      }, 100);
+      
+      setIsLoadingSample(false);
+      return;
+    }
+
+    // Create a dataset entry pointing to the sample file
+    const newDataset = await createDataset(user.uid, {
+      name: 'Sample PBMC Dataset',
+      size: 0, // We don't know the exact size
+      type: 'application/octet-stream',
+      format: 'h5ad',
+      storagePath: 'samples/adPBMC_ref_040623.h5ad', // Path to sample in storage
+      isSample: true,
+      description: 'Human PBMC reference dataset (~10,000 cells)'
+    });
+
+    setActiveDatasetId(newDataset.id);
+
+    if (!activeChatId) {
+      const newChat = await createChat(user.uid);
+      setActiveChatId(newChat.id);
+    }
+
+    setTimeout(() => {
+      addMessage(
+        `Great! I've loaded the Sample PBMC Dataset for you. This is a ~10,000 cell human peripheral blood mononuclear cell (PBMC) dataset - perfect for exploring CellChat's capabilities!\n\nWhat would you like to do? Here are some suggestions:\n- "Run quality control on the data"\n- "Cluster the cells and show me a UMAP"\n- "Find marker genes for each cluster"\n- "What cell types are in this dataset?"`,
+        'ai'
+      );
+    }, 100);
+
+    setActiveTab('chat');
+
+  } catch (error) {
+    console.error('Error loading sample:', error);
+    addMessage(
+      `Sorry, there was an error loading the sample dataset: ${error.message}. Please try again.`,
+      'ai'
+    );
+  } finally {
+    setIsLoadingSample(false);
+  }
+};
+
   const handleFileFromChat = (file) => {
     setActiveTab('upload');
     setTimeout(() => handleFileSelect(file), 100);
@@ -290,18 +362,20 @@ function AppContent() {
           </div>
         );
 
-      case 'upload':
-        return (
-          <div className="flex-1 overflow-y-auto bg-gray-50">
-            <FileUpload 
-              onFileSelect={handleFileSelect}
-              onFolderSelect={handleFolderSelect}
-              uploadProgress={uploadProgress}
-              uploadedFiles={uploadedFiles}
-            />
-          </div>
-        );
-      
+        case 'upload':
+            return (
+              <div className="flex-1 overflow-y-auto bg-gray-50">
+                <FileUpload 
+                  onFileSelect={handleFileSelect}
+                  onFolderSelect={handleFolderSelect}
+                  onLoadSample={handleLoadSample}
+                  uploadProgress={uploadProgress}
+                  uploadedFiles={uploadedFiles}
+                  isLoadingSample={isLoadingSample}
+                />
+              </div>
+            );
+     
       case 'datasets':
         return (
           <div className="flex-1 overflow-y-auto bg-gray-50 p-6">

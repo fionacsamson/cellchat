@@ -23,7 +23,7 @@ function ChatWindow({ messages, isLoading }) {
             Welcome to CellChat!
           </h3>
           <p className="text-gray-500 max-w-sm">
-            Upload your scRNA-seq data or ask me anything about single-cell analysis. 
+            Upload your scRNA-seq data, load a sample dataset, or ask me anything about single-cell analysis. 
             I can help you with QC, clustering, finding marker genes, and more.
           </p>
         </div>

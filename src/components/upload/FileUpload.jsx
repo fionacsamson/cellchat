@@ -1,12 +1,12 @@
 // src/components/upload/FileUpload.jsx
 import { useState, useRef } from 'react';
-import { Upload, File, CheckCircle, AlertCircle, Loader2, Folder } from 'lucide-react';
+import { Upload, File, CheckCircle, AlertCircle, Loader2, Folder, Database } from 'lucide-react';
 import { formatFileSize } from '../../utils/helpers';
 
-function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFiles }) {
+function FileUpload({ onFileSelect, onFolderSelect, onLoadSample, uploadProgress, uploadedFiles, isLoadingSample }) {
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState(null);
-  const [uploadMode, setUploadMode] = useState('file'); // 'file' or 'folder'
+  const [uploadMode, setUploadMode] = useState('file');
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
 
@@ -39,13 +39,10 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
 
     if (!files || files.length === 0) return;
 
-    // Convert FileList to Array
     const fileArray = Array.from(files);
 
-    // Check if it's a single file upload
     if (fileArray.length === 1 && isValidSingleFile(fileArray[0].name)) {
       const file = fileArray[0];
-      // Check file size (max 500MB)
       if (file.size > 500 * 1024 * 1024) {
         setError('File too large. Maximum size is 500MB.');
         return;
@@ -54,11 +51,9 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
       return;
     }
 
-    // Check if it's 10X Genomics files
     const tenXFiles = fileArray.filter(f => is10XFile(f.name));
     
     if (tenXFiles.length >= 2) {
-      // We need at least matrix and barcodes files
       const hasMatrix = tenXFiles.some(f => f.name.toLowerCase().includes('matrix'));
       const hasBarcodes = tenXFiles.some(f => f.name.toLowerCase().includes('barcodes'));
       const hasFeatures = tenXFiles.some(f => 
@@ -66,7 +61,6 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
       );
 
       if (hasMatrix && hasBarcodes && hasFeatures) {
-        // Valid 10X folder
         const totalSize = tenXFiles.reduce((sum, f) => sum + f.size, 0);
         if (totalSize > 1000 * 1024 * 1024) {
           setError('Total file size too large. Maximum is 1GB for 10X data.');
@@ -83,13 +77,11 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
       }
     }
 
-    // Check if single .gz file was uploaded - might be part of 10X
     if (fileArray.length === 1 && fileArray[0].name.endsWith('.gz')) {
       setError('For 10X data, please upload the entire folder containing matrix.mtx.gz, features.tsv.gz, and barcodes.tsv.gz files. Click "10X Folder" and select the folder.');
       return;
     }
 
-    // Invalid files
     setError('Please upload a .h5ad file or a folder containing 10X Genomics files (matrix.mtx.gz, features.tsv.gz, barcodes.tsv.gz)');
   };
 
@@ -101,7 +93,6 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
     const items = e.dataTransfer.items;
     const files = [];
 
-    // Handle folder drop
     if (items) {
       const traverseFileTree = async (item, path = '') => {
         return new Promise((resolve) => {
@@ -140,7 +131,7 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
 
   const handleFileChange = (e) => {
     validateAndSelectFiles(e.target.files);
-    e.target.value = ''; // Reset so same file can be selected again
+    e.target.value = '';
   };
 
   const handleFolderChange = (e) => {
@@ -202,7 +193,6 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
           ${error ? 'border-red-300 bg-red-50' : ''}
         `}
       >
-        {/* Hidden file inputs */}
         <input
           ref={fileInputRef}
           type="file"
@@ -322,16 +312,35 @@ function FileUpload({ onFileSelect, onFolderSelect, uploadProgress, uploadedFile
       )}
 
       {/* Sample data option */}
-      <div className="mt-6 p-4 bg-gray-50 rounded-lg border border-gray-200">
-        <p className="text-sm font-medium text-gray-700 mb-2">Don't have data yet?</p>
-        <button 
-          onClick={() => {
-            console.log('Load sample data');
-          }}
-          className="text-sm text-blue-600 hover:text-blue-700 font-medium"
-        >
-          Try with sample PBMC dataset →
-        </button>
+      <div className="mt-6 p-4 bg-gradient-to-r from-purple-50 to-blue-50 rounded-lg border border-purple-200">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+            <Database className="w-5 h-5 text-purple-600" />
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-medium text-gray-800 mb-1">Don't have data yet?</p>
+            <p className="text-xs text-gray-600 mb-3">
+              Try CellChat with our sample PBMC dataset (~10,000 cells from human peripheral blood)
+            </p>
+            <button 
+              onClick={onLoadSample}
+              disabled={isLoadingSample}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isLoadingSample ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading sample...
+                </>
+              ) : (
+                <>
+                  <Database className="w-4 h-4" />
+                  Load Sample PBMC Dataset
+                </>
+              )}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

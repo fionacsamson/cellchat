@@ -21,26 +21,28 @@ function Message({ message }) {
 
   // Extract image URLs from text
   const extractImageUrls = (text) => {
+    if (!text) return [];
     const imageExtensions = /\.(png|jpg|jpeg|gif|webp)/i;
-    const urlRegex = /(https?:\/\/[^\s\)]+)/g;
+    const urlRegex = /(https?:\/\/[^\s\)\]]+)/g;
     const urls = text.match(urlRegex) || [];
     return urls.filter(url => imageExtensions.test(url));
   };
 
   // Remove image URLs from text for cleaner display
   const cleanTextForDisplay = (text) => {
+    if (!text) return '';
     const imageUrls = extractImageUrls(text);
     let cleanedText = text;
     
     // Remove markdown image syntax ![...](...) 
     cleanedText = cleanedText.replace(/!\[([^\]]*)\]\([^\)]+\)/g, '');
     
-    // Remove standalone image URLs and surrounding brackets/parentheses
+    // Remove [View...](url) patterns with image URLs
     imageUrls.forEach(url => {
-      // Remove [View...](url) pattern
-      cleanedText = cleanedText.replace(new RegExp(`\\[([^\\]]+)\\]\\(${url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`, 'g'), '');
+      const escapedUrl = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      cleanedText = cleanedText.replace(new RegExp(`\\[[^\\]]*\\]\\(${escapedUrl}\\)`, 'g'), '');
       // Remove standalone URLs
-      cleanedText = cleanedText.replace(url, '');
+      cleanedText = cleanedText.replace(new RegExp(escapedUrl, 'g'), '');
     });
     
     // Clean up extra whitespace and empty parentheses
@@ -50,8 +52,10 @@ function Message({ message }) {
     return cleanedText.trim();
   };
 
-  const imageUrls = extractImageUrls(message.text || '');
-  const displayText = imageUrls.length > 0 ? cleanTextForDisplay(message.text) : message.text;
+  // Combine plotUrls from message prop and extracted from text
+  const textImageUrls = extractImageUrls(message.text || '');
+  const allPlotUrls = [...new Set([...(message.plotUrls || []), ...textImageUrls])];
+  const displayText = cleanTextForDisplay(message.text);
 
   return (
     <div className={`flex gap-3 ${isUser ? 'flex-row-reverse' : ''}`}>
@@ -113,19 +117,21 @@ function Message({ message }) {
           </div>
         )}
 
-        {/* Inline images extracted from text */}
-        {imageUrls.length > 0 && (
+        {/* Render all plot images */}
+        {allPlotUrls.length > 0 && (
           <div className="mt-3 space-y-3">
-            {imageUrls.map((url, index) => (
-              <div key={index} className="rounded-lg overflow-hidden border border-gray-200">
+            {allPlotUrls.map((url, index) => (
+              <div key={index} className="rounded-lg overflow-hidden border border-gray-200 bg-white">
                 <a href={url} target="_blank" rel="noopener noreferrer">
                   <img 
                     src={url} 
                     alt={`Analysis plot ${index + 1}`} 
                     className="w-full max-w-lg"
                     onError={(e) => {
+                      console.error('Image failed to load:', url);
                       e.target.style.display = 'none';
                     }}
+                    onLoad={() => console.log('Image loaded successfully:', url)}
                   />
                 </a>
               </div>
@@ -136,23 +142,6 @@ function Message({ message }) {
         {/* Analysis results */}
         {message.analysisResults && Object.keys(message.analysisResults).length > 0 && (
           <AnalysisResult result={message.analysisResults} />
-        )}
-
-        {/* Plot images from plotUrls array */}
-        {message.plotUrls && message.plotUrls.length > 0 && (
-          <div className="mt-3 space-y-3">
-            {message.plotUrls.map((url, index) => (
-              <div key={index} className="rounded-lg overflow-hidden border border-gray-200">
-                <a href={url} target="_blank" rel="noopener noreferrer">
-                  <img 
-                    src={url} 
-                    alt={`Plot ${index + 1}`} 
-                    className="w-full max-w-lg"
-                  />
-                </a>
-              </div>
-            ))}
-          </div>
         )}
 
         {/* Image if present */}

@@ -1,202 +1,159 @@
-import { 
-    collection, 
-    doc, 
-    addDoc, 
-    getDoc, 
-    getDocs, 
-    updateDoc, 
+// src/firebase/firestore.js
+import {
+    collection,
+    doc,
+    addDoc,
+    getDoc,
+    getDocs,
+    setDoc,
+    updateDoc,
     deleteDoc,
-    query, 
-    where, 
-    orderBy, 
+    query,
+    where,
+    orderBy,
+    onSnapshot,
     serverTimestamp,
-    onSnapshot
+    arrayUnion,
   } from 'firebase/firestore';
   import { db } from './config';
   
-  // ============ DATASETS ============
+  // ============ DATASET FUNCTIONS ============
   
-  /**
-   * Create a new dataset record
-   */
   export async function createDataset(userId, datasetData) {
     const datasetsRef = collection(db, 'users', userId, 'datasets');
-    
-    const newDataset = {
+    const docRef = await addDoc(datasetsRef, {
       ...datasetData,
+      status: 'uploaded',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-      status: 'uploaded', // uploaded, processing, ready, error
-      analysisResults: {}
-    };
-    
-    const docRef = await addDoc(datasetsRef, newDataset);
-    return { id: docRef.id, ...newDataset };
+    });
+    return { id: docRef.id, ...datasetData };
   }
   
-  /**
-   * Get all datasets for a user
-   */
-  export async function getUserDatasets(userId) {
-    const datasetsRef = collection(db, 'users', userId, 'datasets');
-    const q = query(datasetsRef, orderBy('createdAt', 'desc'));
-    
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    }));
-  }
-  
-  /**
-   * Get a single dataset
-   */
   export async function getDataset(userId, datasetId) {
-    const docRef = doc(db, 'users', userId, 'datasets', datasetId);
-    const docSnap = await getDoc(docRef);
-    
-    if (docSnap.exists()) {
-      return { id: docSnap.id, ...docSnap.data() };
+    const datasetRef = doc(db, 'users', userId, 'datasets', datasetId);
+    const snapshot = await getDoc(datasetRef);
+    if (snapshot.exists()) {
+      return { id: snapshot.id, ...snapshot.data() };
     }
     return null;
   }
   
-  /**
-   * Update a dataset
-   */
+  export async function getUserDatasets(userId) {
+    const datasetsRef = collection(db, 'users', userId, 'datasets');
+    const q = query(datasetsRef, orderBy('createdAt', 'desc'));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  }
+  
   export async function updateDataset(userId, datasetId, updates) {
-    const docRef = doc(db, 'users', userId, 'datasets', datasetId);
-    
-    await updateDoc(docRef, {
+    const datasetRef = doc(db, 'users', userId, 'datasets', datasetId);
+    await updateDoc(datasetRef, {
       ...updates,
-      updatedAt: serverTimestamp()
+      updatedAt: serverTimestamp(),
     });
   }
   
-  /**
-   * Delete a dataset
-   */
   export async function deleteDataset(userId, datasetId) {
-    const docRef = doc(db, 'users', userId, 'datasets', datasetId);
-    await deleteDoc(docRef);
+    const datasetRef = doc(db, 'users', userId, 'datasets', datasetId);
+    await deleteDoc(datasetRef);
   }
   
-  /**
-   * Subscribe to dataset changes (real-time)
-   */
   export function subscribeToDatasets(userId, callback) {
     const datasetsRef = collection(db, 'users', userId, 'datasets');
     const q = query(datasetsRef, orderBy('createdAt', 'desc'));
-    
+  
     return onSnapshot(q, (snapshot) => {
-      const datasets = snapshot.docs.map(doc => ({
+      const datasets = snapshot.docs.map((doc) => ({
         id: doc.id,
-        ...doc.data()
+        ...doc.data(),
       }));
       callback(datasets);
     });
   }
   
-  // ============ CHAT MESSAGES ============
+  // ============ CHAT FUNCTIONS ============
   
-  /**
-   * Create a new chat session
-   */
-  export async function createChatSession(userId, datasetId = null) {
+  export async function createChat(userId, initialMessage = null) {
     const chatsRef = collection(db, 'users', userId, 'chats');
     
-    const newChat = {
-      datasetId,
+    const chatData = {
+      title: 'New Chat',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-      title: 'New Chat'
+      messages: initialMessage ? [initialMessage] : [],
     };
     
-    const docRef = await addDoc(chatsRef, newChat);
-    return { id: docRef.id, ...newChat };
+    const docRef = await addDoc(chatsRef, chatData);
+    return { id: docRef.id, ...chatData };
   }
   
-  /**
-   * Add a message to a chat session
-   */
-  export async function addChatMessage(userId, chatId, message) {
-    const messagesRef = collection(db, 'users', userId, 'chats', chatId, 'messages');
-    
-    const newMessage = {
-      ...message,
-      timestamp: serverTimestamp()
-    };
-    
-    const docRef = await addDoc(messagesRef, newMessage);
-    
-    // Update the chat's updatedAt
+  export async function getChat(userId, chatId) {
     const chatRef = doc(db, 'users', userId, 'chats', chatId);
-    await updateDoc(chatRef, { updatedAt: serverTimestamp() });
-    
-    return { id: docRef.id, ...newMessage };
-  }
-  
-  /**
-   * Get messages for a chat session
-   */
-  export async function getChatMessages(userId, chatId) {
-    const messagesRef = collection(db, 'users', userId, 'chats', chatId, 'messages');
-    const q = query(messagesRef, orderBy('timestamp', 'asc'));
-    
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    }));
-  }
-  
-  /**
-   * Subscribe to chat messages (real-time)
-   */
-  export function subscribeToChatMessages(userId, chatId, callback) {
-    const messagesRef = collection(db, 'users', userId, 'chats', chatId, 'messages');
-    const q = query(messagesRef, orderBy('timestamp', 'asc'));
-    
-    return onSnapshot(q, (snapshot) => {
-      const messages = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      callback(messages);
-    });
-  }
-  
-  // ============ USER PROFILE ============
-  
-  /**
-   * Create or update user profile
-   */
-  export async function updateUserProfile(userId, profileData) {
-    const userRef = doc(db, 'users', userId);
-    
-    await updateDoc(userRef, {
-      ...profileData,
-      updatedAt: serverTimestamp()
-    }).catch(async () => {
-      // If document doesn't exist, create it
-      const { setDoc } = await import('firebase/firestore');
-      await setDoc(userRef, {
-        ...profileData,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    });
-  }
-  
-  /**
-   * Get user profile
-   */
-  export async function getUserProfile(userId) {
-    const userRef = doc(db, 'users', userId);
-    const docSnap = await getDoc(userRef);
-    
-    if (docSnap.exists()) {
-      return { id: docSnap.id, ...docSnap.data() };
+    const snapshot = await getDoc(chatRef);
+    if (snapshot.exists()) {
+      return { id: snapshot.id, ...snapshot.data() };
     }
     return null;
+  }
+  
+  export async function getUserChats(userId) {
+    const chatsRef = collection(db, 'users', userId, 'chats');
+    const q = query(chatsRef, orderBy('updatedAt', 'desc'));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  }
+  
+  export async function updateChat(userId, chatId, updates) {
+    const chatRef = doc(db, 'users', userId, 'chats', chatId);
+    await updateDoc(chatRef, {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  
+  export async function addMessageToChat(userId, chatId, message) {
+    const chatRef = doc(db, 'users', userId, 'chats', chatId);
+    await updateDoc(chatRef, {
+      messages: arrayUnion(message),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  
+  export async function updateChatMessages(userId, chatId, messages) {
+    const chatRef = doc(db, 'users', userId, 'chats', chatId);
+    await updateDoc(chatRef, {
+      messages: messages,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  
+  export async function deleteChat(userId, chatId) {
+    const chatRef = doc(db, 'users', userId, 'chats', chatId);
+    await deleteDoc(chatRef);
+  }
+  
+  export function subscribeToChats(userId, callback) {
+    const chatsRef = collection(db, 'users', userId, 'chats');
+    const q = query(chatsRef, orderBy('updatedAt', 'desc'));
+  
+    return onSnapshot(q, (snapshot) => {
+      const chats = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
+      callback(chats);
+    });
+  }
+  
+  export function subscribeToChat(userId, chatId, callback) {
+    const chatRef = doc(db, 'users', userId, 'chats', chatId);
+  
+    return onSnapshot(chatRef, (snapshot) => {
+      if (snapshot.exists()) {
+        callback({ id: snapshot.id, ...snapshot.data() });
+      } else {
+        callback(null);
+      }
+    });
   }

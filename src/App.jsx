@@ -1,5 +1,4 @@
 // src/App.jsx
-
 import { useState, useEffect, useRef } from 'react';
 import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
@@ -7,15 +6,18 @@ import ChatWindow from './components/chat/ChatWindow';
 import MessageInput from './components/chat/MessageInput';
 import FileUpload from './components/upload/FileUpload';
 import LoginButton from './components/auth/LoginButton';
+import ChatHistory from './components/chat/ChatHistory';
 import { useChat } from './hooks/useChat';
-
 
 // Firebase imports
 import { useAuth, AuthProvider } from './context/AuthContext';
 import { uploadFile, upload10XFiles } from './firebase/storage';
 import { 
   createDataset, 
-  subscribeToDatasets 
+  subscribeToDatasets,
+  createChat,
+  deleteChat,
+  subscribeToChats,
 } from './firebase/firestore';
 
 function AppContent() {
@@ -33,11 +35,24 @@ function AppContent() {
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [activeDatasetId, setActiveDatasetId] = useState(null);
   
-  // Chat state from custom hook
-  const { messages, isLoading, sendMessage, addMessage, clearMessages } = useChat(
-    user?.uid,
-    activeDatasetId
-  );
+  // Chat state
+  const [chats, setChats] = useState([]);
+  const [activeChatId, setActiveChatId] = useState(null);
+  const [chatsLoading, setChatsLoading] = useState(true);
+  
+  const { 
+    messages, 
+    isLoading, 
+    isLoadingChat,
+    sendMessage, 
+    addMessage, 
+    clearMessages,
+    startNewChat,
+    setMessages 
+  } = useChat(user?.uid, activeDatasetId, activeChatId, setActiveChatId);
+
+  // Track if welcome message has been shown
+  const welcomeShown = useRef(false);
 
   // Subscribe to datasets when user is logged in
   useEffect(() => {
@@ -47,7 +62,6 @@ function AppContent() {
       return;
     }
 
-    // Real-time subscription to user's datasets
     const unsubscribe = subscribeToDatasets(user.uid, (updatedDatasets) => {
       setDatasets(updatedDatasets);
       setUploadedFiles(updatedDatasets.map(d => ({
@@ -62,25 +76,39 @@ function AppContent() {
     return () => unsubscribe();
   }, [user]);
 
-  // Add welcome message when user logs in
-const welcomeShown = useRef(false);
+  // Subscribe to chats when user is logged in
+  useEffect(() => {
+    if (!user) {
+      setChats([]);
+      setActiveChatId(null);
+      setChatsLoading(false);
+      return;
+    }
 
-useEffect(() => {
-  if (user && messages.length === 0 && !welcomeShown.current) {
-    welcomeShown.current = true;
-    addMessage(
-      `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
-      'ai'
-    );
-  }
-}, [user, messages.length, addMessage]);
+    setChatsLoading(true);
+    const unsubscribe = subscribeToChats(user.uid, (updatedChats) => {
+      setChats(updatedChats);
+      setChatsLoading(false);
+    });
 
-// Reset welcome flag on logout
-useEffect(() => {
-  if (!user) {
+    return () => unsubscribe();
+  }, [user]);
+
+  // Add welcome message for new chats
+  useEffect(() => {
+    if (user && activeChatId && messages.length === 0 && !isLoadingChat && !welcomeShown.current) {
+      welcomeShown.current = true;
+      addMessage(
+        `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
+        'ai'
+      );
+    }
+  }, [user, activeChatId, messages.length, isLoadingChat, addMessage]);
+
+  // Reset welcome flag when changing chats
+  useEffect(() => {
     welcomeShown.current = false;
-  }
-}, [user]);
+  }, [activeChatId]);
 
   // Handle Google login
   const handleLogin = async () => {
@@ -100,12 +128,67 @@ useEffect(() => {
       await logout();
       clearMessages();
       setActiveDatasetId(null);
+      setActiveChatId(null);
+      welcomeShown.current = false;
     } catch (error) {
       console.error('Logout failed:', error);
     }
   };
 
-  // Handle single file selection and upload to Firebase Storage
+ // Handle creating a new chat
+const handleNewChat = async () => {
+    if (!user) return;
+    
+    try {
+      // Signal that we're switching chats - prevents saving to wrong chat
+      startNewChat();
+      welcomeShown.current = false;
+      
+      // Set to null first to prevent any effects from running with old ID
+      setActiveChatId(null);
+      
+      // Small delay to let state settle
+      await new Promise(resolve => setTimeout(resolve, 50));
+      
+      // Create new chat
+      const newChat = await createChat(user.uid);
+      setActiveChatId(newChat.id);
+      setActiveTab('chat');
+    } catch (error) {
+      console.error('Error creating chat:', error);
+    }
+  };
+
+  // Handle selecting a chat
+const handleSelectChat = (chatId) => {
+    if (chatId === activeChatId) {
+      setActiveTab('chat');
+      return;
+    }
+    
+    // Clear current messages before switching
+    clearMessages();
+    welcomeShown.current = true; // Don't show welcome for existing chats
+    setActiveChatId(chatId);
+    setActiveTab('chat');
+  };
+
+  // Handle deleting a chat
+  const handleDeleteChat = async (chatId) => {
+    if (!user) return;
+    
+    try {
+      await deleteChat(user.uid, chatId);
+      if (activeChatId === chatId) {
+        setActiveChatId(null);
+        setMessages([]);
+      }
+    } catch (error) {
+      console.error('Error deleting chat:', error);
+    }
+  };
+
+  // Handle single file selection and upload
   const handleFileSelect = async (file) => {
     if (!user) return;
 
@@ -113,14 +196,12 @@ useEffect(() => {
     setUploadProgress(0);
 
     try {
-      // Upload to Firebase Storage
       const uploadResult = await uploadFile(
         user.uid, 
         file, 
         (progress) => setUploadProgress(progress)
       );
 
-      // Create Firestore record
       const newDataset = await createDataset(user.uid, {
         name: file.name,
         size: file.size,
@@ -133,13 +214,17 @@ useEffect(() => {
       setUploadProgress(null);
       setActiveDatasetId(newDataset.id);
 
-      // Add message about the upload
+      // Create a new chat for this dataset if needed
+      if (!activeChatId) {
+        const newChat = await createChat(user.uid);
+        setActiveChatId(newChat.id);
+      }
+
       addMessage(
         `Great! I've received your file "${file.name}" and saved it to your account. Would you like me to run quality control on this dataset, or would you prefer to start with a different analysis?`,
         'ai'
       );
 
-      // Switch to chat view
       setActiveTab('chat');
 
     } catch (error) {
@@ -160,14 +245,12 @@ useEffect(() => {
     setUploadProgress(0);
 
     try {
-      // Upload all files
       const uploadResult = await upload10XFiles(
         user.uid,
         files,
         (progress) => setUploadProgress(progress)
       );
 
-      // Create Firestore record
       const newDataset = await createDataset(user.uid, {
         name: `10X Dataset ${new Date().toLocaleDateString()}`,
         size: uploadResult.totalSize,
@@ -179,6 +262,12 @@ useEffect(() => {
 
       setUploadProgress(null);
       setActiveDatasetId(newDataset.id);
+
+      // Create a new chat for this dataset if needed
+      if (!activeChatId) {
+        const newChat = await createChat(user.uid);
+        setActiveChatId(newChat.id);
+      }
 
       addMessage(
         `Great! I've received your 10X Genomics files (${files.map(f => f.name).join(', ')}) and saved them to your account. The files will be automatically combined into a single dataset when you run analysis. Would you like me to run quality control on this dataset?`,
@@ -203,6 +292,11 @@ useEffect(() => {
     setTimeout(() => handleFileSelect(file), 100);
   };
 
+  // Handle sending a message
+  const handleSendMessage = async (text) => {
+    await sendMessage(text, activeDatasetId);
+  };
+
   // Render main content based on active tab and auth state
   const renderContent = () => {
     if (!user) {
@@ -214,6 +308,20 @@ useEffect(() => {
     }
 
     switch (activeTab) {
+      case 'history':
+        return (
+          <div className="flex-1 overflow-y-auto bg-gray-50">
+            <ChatHistory 
+              chats={chats}
+              activeChatId={activeChatId}
+              onSelectChat={handleSelectChat}
+              onNewChat={handleNewChat}
+              onDeleteChat={handleDeleteChat}
+              isLoading={chatsLoading}
+            />
+          </div>
+        );
+
       case 'upload':
         return (
           <div className="flex-1 overflow-y-auto bg-gray-50">
@@ -346,9 +454,15 @@ useEffect(() => {
       default:
         return (
           <>
-            <ChatWindow messages={messages} isLoading={isLoading} />
+            {isLoadingChat ? (
+              <div className="flex-1 flex items-center justify-center bg-gray-50">
+                <div className="text-gray-500">Loading chat...</div>
+              </div>
+            ) : (
+              <ChatWindow messages={messages} isLoading={isLoading} />
+            )}
             <MessageInput 
-              onSend={(text) => sendMessage(text, activeDatasetId)}
+              onSend={handleSendMessage}
               onFileSelect={handleFileFromChat}
               isLoading={isLoading}
               disabled={!user}

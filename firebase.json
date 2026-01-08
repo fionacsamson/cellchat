@@ -6,6 +6,7 @@
     "indexes": "firestore.indexes.json"
   },
   "hosting": {
+    "target": "cellchat",
     "public": "dist",
     "ignore": [
       "firebase.json",

@@ -1,5 +1,15 @@
 {
   "projects": {
     "default": "cellchat-b0913"
-  }
+  },
+  "targets": {
+    "cellchat-b0913": {
+      "hosting": {
+        "cellchat": [
+          "cellchat"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

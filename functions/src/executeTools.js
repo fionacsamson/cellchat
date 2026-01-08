@@ -1,11 +1,18 @@
 // functions/src/executeTools.js
 // Executes the actual tool calls by communicating with the Python analysis service
 
+// functions/src/executeTools.js
 const axios = require('axios');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { defineSecret } = require('firebase-functions/params');
 
-// At the top of the file, change:
-const ANALYSIS_SERVICE_URL = process.env.ANALYSIS_SERVICE_URL || 'http://localhost:8080';;
+// Define the secret
+const analysisServiceUrl = defineSecret('ANALYSIS_SERVICE_URL');
+
+// Get URL - will be set at runtime
+function getAnalysisUrl() {
+  return process.env.ANALYSIS_SERVICE_URL || 'http://localhost:8080';
+}
 
 /**
  * Get the storage path for a dataset
@@ -128,7 +135,7 @@ async function executeScRNATool(toolName, input, userId) {
         const datasetPath = await getDatasetPath(userId, input.dataset_id);
 
         const response = await axios.post(
-          `${ANALYSIS_SERVICE_URL}/qc`,
+          `${getAnalysisUrl()}/qc`,
           {
             dataset_path: datasetPath,
             output_path: `users/${userId}/processed/${input.dataset_id}/qc.h5ad`,
@@ -151,7 +158,7 @@ async function executeScRNATool(toolName, input, userId) {
         const inputPath = metadata?.analysisResults?.qc?.output_path || datasetPath;
 
         const response = await axios.post(
-          `${ANALYSIS_SERVICE_URL}/cluster`,
+          `${getAnalysisUrl()}/cluster`,
           {
             dataset_path: inputPath,
             output_path: `users/${userId}/processed/${input.dataset_id}/clustered.h5ad`,
@@ -178,7 +185,7 @@ async function executeScRNATool(toolName, input, userId) {
         }
 
         const response = await axios.post(
-          `${ANALYSIS_SERVICE_URL}/markers`,
+          `${getAnalysisUrl()}/markers`,
           {
             dataset_path: datasetPath,
             cluster: input.cluster || 'all',
@@ -205,7 +212,7 @@ async function executeScRNATool(toolName, input, userId) {
         }
 
         const response = await axios.post(
-          `${ANALYSIS_SERVICE_URL}/plot`,
+          `${getAnalysisUrl()}/plot`,
           {
             dataset_id: input.dataset_id,
             dataset_path: datasetPath,

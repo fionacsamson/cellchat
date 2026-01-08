@@ -12,13 +12,13 @@ admin.initializeApp();
 
 // Define the secret
 const anthropicApiKey = defineSecret('ANTHROPIC_API_KEY');
-
+const analysisServiceUrl = defineSecret('ANALYSIS_SERVICE_URL');
 /**
  * Main chat function - handles conversation with Claude
  */
 exports.chat = onCall(
   {
-    secrets: [anthropicApiKey],
+    secrets: [anthropicApiKey, analysisServiceUrl],
     timeoutSeconds: 540,
     memory: '1GiB',
     region: 'us-central1',

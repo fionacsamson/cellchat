@@ -15,28 +15,30 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   
-  // Track if we should save (only after user interaction, not on load)
-  const shouldSave = useRef(false);
+  const skipNextLoad = useRef(false);
   const currentChatIdRef = useRef(activeChatId);
-  const isSwitchingChat = useRef(false);
+  const shouldSave = useRef(false);
 
-  // Synchronously update ref when activeChatId changes (before effects run)
-  if (activeChatId !== currentChatIdRef.current) {
+  useEffect(() => {
     currentChatIdRef.current = activeChatId;
-    // Disable saving during chat switch
-    shouldSave.current = false;
-  }
+  }, [activeChatId]);
 
   // Load chat when activeChatId changes
   useEffect(() => {
     if (!userId || !activeChatId) {
-      setMessages([]);
+      if (!activeChatId) {
+        setMessages([]);
+      }
       return;
     }
 
-    // Don't save while loading a different chat
+    // Skip if we just created this chat
+    if (skipNextLoad.current) {
+      skipNextLoad.current = false;
+      return;
+    }
+
     shouldSave.current = false;
-    isSwitchingChat.current = true;
 
     const loadChat = async () => {
       setIsLoadingChat(true);
@@ -52,21 +54,18 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
         setMessages([]);
       } finally {
         setIsLoadingChat(false);
-        isSwitchingChat.current = false;
       }
     };
 
     loadChat();
   }, [userId, activeChatId]);
 
-  // Save messages to Firestore
   const saveMessages = useCallback(async (messagesToSave, chatId) => {
-    if (!userId || !chatId || messagesToSave.length === 0 || isSwitchingChat.current) return;
+    if (!userId || !chatId || messagesToSave.length === 0) return;
 
     try {
       await updateChatMessages(userId, chatId, messagesToSave);
       
-      // Update chat title based on first user message
       const firstUserMessage = messagesToSave.find(m => m.sender === 'user');
       if (firstUserMessage) {
         const title = firstUserMessage.text.slice(0, 50) + (firstUserMessage.text.length > 50 ? '...' : '');
@@ -77,17 +76,13 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
     }
   }, [userId]);
 
-  // Save messages when they change (only if shouldSave is true and not switching)
   useEffect(() => {
-    if (shouldSave.current && messages.length > 0 && currentChatIdRef.current && !isSwitchingChat.current) {
+    if (shouldSave.current && messages.length > 0 && currentChatIdRef.current) {
       saveMessages(messages, currentChatIdRef.current);
     }
   }, [messages, saveMessages]);
 
   const addMessage = useCallback((text, sender, extras = {}) => {
-    // Don't add messages or enable saving if we're switching chats
-    if (isSwitchingChat.current) return null;
-
     const newMessage = {
       id: generateId(),
       text,
@@ -96,7 +91,6 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
       ...extras,
     };
 
-    // Only enable saving if we have a valid chat ID
     if (currentChatIdRef.current) {
       shouldSave.current = true;
     }
@@ -114,23 +108,26 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
     // Create a new chat if none exists
     if (!currentChatId) {
       try {
-        isSwitchingChat.current = false; // We're creating, not switching
         const newChat = await createChat(userId);
         currentChatId = newChat.id;
         currentChatIdRef.current = currentChatId;
-        if (setActiveChatId) {
-          setActiveChatId(currentChatId);
-        }
+        
+        // IMPORTANT: Set this BEFORE calling setActiveChatId
+        skipNextLoad.current = true;
+        shouldSave.current = true;
+        
+        setActiveChatId(currentChatId);
+        
+        // Small delay to ensure state is set
+        await new Promise(resolve => setTimeout(resolve, 10));
       } catch (error) {
         console.error('Error creating chat:', error);
         return;
       }
     }
 
-    // Enable saving
     shouldSave.current = true;
 
-    // Add user message
     const userMessage = {
       id: generateId(),
       text,
@@ -138,13 +135,16 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
       timestamp: new Date().toISOString(),
     };
 
-    const updatedMessages = [...messages, userMessage];
-    setMessages(updatedMessages);
+    // Add user message immediately
+    setMessages(prev => [...prev, userMessage]);
     setIsLoading(true);
 
+    // Save the user message
+    const currentMessagesWithUser = [...messages, userMessage];
+    saveMessages(currentMessagesWithUser, currentChatId);
+
     try {
-      // Format messages for the API - only include messages with valid text content
-      const apiMessages = updatedMessages
+      const apiMessages = currentMessagesWithUser
         .filter(m => (m.sender === 'user' || m.sender === 'ai') && m.text && typeof m.text === 'string' && m.text.trim())
         .map(m => ({
           role: m.sender === 'user' ? 'user' : 'assistant',
@@ -160,7 +160,6 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
 
       const responseText = result.data?.response || result.data?.text || result.data?.message || '';
       
-      // Extract plot URLs from various possible locations
       let plotUrls = [];
       
       if (result.data?.plotUrls && Array.isArray(result.data.plotUrls)) {
@@ -213,16 +212,17 @@ export function useChat(userId, activeDatasetId, activeChatId, setActiveChatId) 
     } finally {
       setIsLoading(false);
     }
-  }, [userId, activeDatasetId, activeChatId, setActiveChatId, messages]);
+  }, [userId, activeDatasetId, activeChatId, setActiveChatId, messages, saveMessages]);
 
   const clearMessages = useCallback(() => {
     shouldSave.current = false;
+    skipNextLoad.current = false;
     setMessages([]);
   }, []);
 
   const startNewChat = useCallback(() => {
-    isSwitchingChat.current = true;
     shouldSave.current = false;
+    skipNextLoad.current = false;
     setMessages([]);
   }, []);
 

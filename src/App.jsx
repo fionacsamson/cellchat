@@ -21,21 +21,17 @@ import {
 } from './firebase/firestore';
 
 function AppContent() {
-  // Auth from context
   const { user, loading: authLoading, login, logout } = useAuth();
   const [loginLoading, setLoginLoading] = useState(false);
   
-  // UI state
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('chat');
   
-  // Data state
   const [datasets, setDatasets] = useState([]);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [activeDatasetId, setActiveDatasetId] = useState(null);
   
-  // Chat state
   const [chats, setChats] = useState([]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [chatsLoading, setChatsLoading] = useState(true);
@@ -51,10 +47,7 @@ function AppContent() {
     setMessages 
   } = useChat(user?.uid, activeDatasetId, activeChatId, setActiveChatId);
 
-  // Track if welcome message has been shown
-  const welcomeShown = useRef(false);
-
-  // Subscribe to datasets when user is logged in
+  // Subscribe to datasets
   useEffect(() => {
     if (!user) {
       setDatasets([]);
@@ -76,7 +69,7 @@ function AppContent() {
     return () => unsubscribe();
   }, [user]);
 
-  // Subscribe to chats when user is logged in
+  // Subscribe to chats
   useEffect(() => {
     if (!user) {
       setChats([]);
@@ -94,23 +87,6 @@ function AppContent() {
     return () => unsubscribe();
   }, [user]);
 
-  // Add welcome message for new chats
-  useEffect(() => {
-    if (user && activeChatId && messages.length === 0 && !isLoadingChat && !welcomeShown.current) {
-      welcomeShown.current = true;
-      addMessage(
-        `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
-        'ai'
-      );
-    }
-  }, [user, activeChatId, messages.length, isLoadingChat, addMessage]);
-
-  // Reset welcome flag when changing chats
-  useEffect(() => {
-    welcomeShown.current = false;
-  }, [activeChatId]);
-
-  // Handle Google login
   const handleLogin = async () => {
     setLoginLoading(true);
     try {
@@ -122,58 +98,54 @@ function AppContent() {
     }
   };
 
-  // Handle logout
   const handleLogout = async () => {
     try {
       await logout();
       clearMessages();
       setActiveDatasetId(null);
       setActiveChatId(null);
-      welcomeShown.current = false;
     } catch (error) {
       console.error('Logout failed:', error);
     }
   };
 
- // Handle creating a new chat
-const handleNewChat = async () => {
+  // Handle creating a new chat (manual - show welcome message)
+  const handleNewChat = async () => {
     if (!user) return;
     
     try {
-      // Signal that we're switching chats - prevents saving to wrong chat
       startNewChat();
-      welcomeShown.current = false;
-      
-      // Set to null first to prevent any effects from running with old ID
       setActiveChatId(null);
       
-      // Small delay to let state settle
       await new Promise(resolve => setTimeout(resolve, 50));
       
-      // Create new chat
       const newChat = await createChat(user.uid);
       setActiveChatId(newChat.id);
       setActiveTab('chat');
+      
+      // Add welcome message AFTER setting the chat ID
+      setTimeout(() => {
+        addMessage(
+          `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
+          'ai'
+        );
+      }, 100);
     } catch (error) {
       console.error('Error creating chat:', error);
     }
   };
 
-  // Handle selecting a chat
-const handleSelectChat = (chatId) => {
+  const handleSelectChat = (chatId) => {
     if (chatId === activeChatId) {
       setActiveTab('chat');
       return;
     }
     
-    // Clear current messages before switching
     clearMessages();
-    welcomeShown.current = true; // Don't show welcome for existing chats
     setActiveChatId(chatId);
     setActiveTab('chat');
   };
 
-  // Handle deleting a chat
   const handleDeleteChat = async (chatId) => {
     if (!user) return;
     
@@ -188,11 +160,9 @@ const handleSelectChat = (chatId) => {
     }
   };
 
-  // Handle single file selection and upload
   const handleFileSelect = async (file) => {
     if (!user) return;
 
-    console.log('File selected:', file);
     setUploadProgress(0);
 
     try {
@@ -214,16 +184,17 @@ const handleSelectChat = (chatId) => {
       setUploadProgress(null);
       setActiveDatasetId(newDataset.id);
 
-      // Create a new chat for this dataset if needed
       if (!activeChatId) {
         const newChat = await createChat(user.uid);
         setActiveChatId(newChat.id);
       }
 
-      addMessage(
-        `Great! I've received your file "${file.name}" and saved it to your account. Would you like me to run quality control on this dataset, or would you prefer to start with a different analysis?`,
-        'ai'
-      );
+      setTimeout(() => {
+        addMessage(
+          `Great! I've received your file "${file.name}" and saved it to your account. Would you like me to run quality control on this dataset, or would you prefer to start with a different analysis?`,
+          'ai'
+        );
+      }, 100);
 
       setActiveTab('chat');
 
@@ -237,11 +208,9 @@ const handleSelectChat = (chatId) => {
     }
   };
 
-  // Handle 10X folder selection
   const handleFolderSelect = async (files) => {
     if (!user) return;
 
-    console.log('10X files selected:', files.map(f => f.name));
     setUploadProgress(0);
 
     try {
@@ -263,16 +232,17 @@ const handleSelectChat = (chatId) => {
       setUploadProgress(null);
       setActiveDatasetId(newDataset.id);
 
-      // Create a new chat for this dataset if needed
       if (!activeChatId) {
         const newChat = await createChat(user.uid);
         setActiveChatId(newChat.id);
       }
 
-      addMessage(
-        `Great! I've received your 10X Genomics files (${files.map(f => f.name).join(', ')}) and saved them to your account. The files will be automatically combined into a single dataset when you run analysis. Would you like me to run quality control on this dataset?`,
-        'ai'
-      );
+      setTimeout(() => {
+        addMessage(
+          `Great! I've received your 10X Genomics files (${files.map(f => f.name).join(', ')}) and saved them to your account. The files will be automatically combined into a single dataset when you run analysis. Would you like me to run quality control on this dataset?`,
+          'ai'
+        );
+      }, 100);
 
       setActiveTab('chat');
 
@@ -286,18 +256,16 @@ const handleSelectChat = (chatId) => {
     }
   };
 
-  // Handle file from chat input
   const handleFileFromChat = (file) => {
     setActiveTab('upload');
     setTimeout(() => handleFileSelect(file), 100);
   };
 
-  // Handle sending a message
+  // Handle sending a message - NO welcome message here
   const handleSendMessage = async (text) => {
     await sendMessage(text, activeDatasetId);
   };
 
-  // Render main content based on active tab and auth state
   const renderContent = () => {
     if (!user) {
       return (
@@ -358,10 +326,18 @@ const handleSelectChat = (chatId) => {
                         ? 'border-blue-500 bg-blue-50' 
                         : 'border-gray-200 hover:border-blue-300'
                     }`}
-                    onClick={() => {
+                    onClick={async () => {
                       setActiveDatasetId(dataset.id);
+                      
+                      if (!activeChatId) {
+                        const newChat = await createChat(user.uid);
+                        setActiveChatId(newChat.id);
+                      }
+                      
                       setActiveTab('chat');
-                      addMessage(`I've selected the dataset "${dataset.name}". What would you like to do with it?`, 'ai');
+                      setTimeout(() => {
+                        addMessage(`I've selected the dataset "${dataset.name}". What would you like to do with it?`, 'ai');
+                      }, 100);
                     }}
                   >
                     <div className="flex items-center justify-between">
@@ -497,7 +473,6 @@ const handleSelectChat = (chatId) => {
   );
 }
 
-// Wrap with AuthProvider
 function App() {
   return (
     <AuthProvider>

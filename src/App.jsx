@@ -1,5 +1,6 @@
 // src/App.jsx
-import { useState, useEffect } from 'react';
+
+import { useState, useEffect, useRef } from 'react';
 import Header from './components/layout/Header';
 import Sidebar from './components/layout/Sidebar';
 import ChatWindow from './components/chat/ChatWindow';
@@ -7,6 +8,7 @@ import MessageInput from './components/chat/MessageInput';
 import FileUpload from './components/upload/FileUpload';
 import LoginButton from './components/auth/LoginButton';
 import { useChat } from './hooks/useChat';
+
 
 // Firebase imports
 import { useAuth, AuthProvider } from './context/AuthContext';
@@ -61,14 +63,24 @@ function AppContent() {
   }, [user]);
 
   // Add welcome message when user logs in
-  useEffect(() => {
-    if (user && messages.length === 0) {
-      addMessage(
-        `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
-        'ai'
-      );
-    }
-  }, [user]);
+const welcomeShown = useRef(false);
+
+useEffect(() => {
+  if (user && messages.length === 0 && !welcomeShown.current) {
+    welcomeShown.current = true;
+    addMessage(
+      `Hello ${user.displayName || 'there'}! I'm CellChat, your AI assistant for scRNA-seq analysis. You can upload your data (.h5ad files or 10X Genomics folders) or ask me questions about single-cell RNA sequencing. What would you like to do?`,
+      'ai'
+    );
+  }
+}, [user, messages.length, addMessage]);
+
+// Reset welcome flag on logout
+useEffect(() => {
+  if (!user) {
+    welcomeShown.current = false;
+  }
+}, [user]);
 
   // Handle Google login
   const handleLogin = async () => {
